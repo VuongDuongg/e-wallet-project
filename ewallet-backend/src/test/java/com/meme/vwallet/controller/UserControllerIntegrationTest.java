@@ -1,5 +1,6 @@
 package com.meme.vwallet.controller;
 
+import com.meme.vwallet.dto.request.ChangePinRequest;
 import com.meme.vwallet.dto.request.PinSetupRequest;
 import com.meme.vwallet.dto.request.RegisterRequest;
 import com.meme.vwallet.dto.response.AuthResponse;
@@ -48,6 +49,7 @@ import static org.mockito.Mockito.when;
 import static org.springframework.security.test.web.servlet.setup.SecurityMockMvcConfigurers.springSecurity;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.post;
+import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.put;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.jsonPath;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.status;
 
@@ -438,5 +440,54 @@ class UserControllerIntegrationTest {
                         .header(HttpHeaders.AUTHORIZATION, "Bearer " + caller.getAccessToken()))
                 .andExpect(status().isBadRequest())
                 .andExpect(jsonPath("$.errorCode", is("BAD_REQUEST")));
+    }
+
+    @Test
+    @DisplayName("PUT /api/v1/users/pin - Changes PIN when current PIN is valid and blocks brute force after 5 wrong current PINs")
+    void changePin_validAndRateLimited_behavesAsExpected() throws Exception {
+        AuthResponse caller = registerUser("0912000016", "Change Pin User", "Password123!");
+
+        PinSetupRequest initialSetup = PinSetupRequest.builder()
+                .pin("123456")
+                .confirmPin("123456")
+                .build();
+        mockMvc.perform(post("/api/v1/users/pin")
+                        .header(HttpHeaders.AUTHORIZATION, "Bearer " + caller.getAccessToken())
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content(objectMapper.writeValueAsString(initialSetup)))
+                .andExpect(status().isOk());
+
+        ChangePinRequest validChange = ChangePinRequest.builder()
+                .currentPin("123456")
+                .newPin("654321")
+                .confirmNewPin("654321")
+                .build();
+        mockMvc.perform(put("/api/v1/users/pin")
+                        .header(HttpHeaders.AUTHORIZATION, "Bearer " + caller.getAccessToken())
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content(objectMapper.writeValueAsString(validChange)))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.success", is(true)));
+
+        // Old PIN no longer works; 5 failed attempts trigger 429 RATE_LIMIT_EXCEEDED
+        ChangePinRequest wrongCurrent = ChangePinRequest.builder()
+                .currentPin("123456")
+                .newPin("111222")
+                .confirmNewPin("111222")
+                .build();
+        for (int i = 0; i < 4; i++) {
+            mockMvc.perform(put("/api/v1/users/pin")
+                            .header(HttpHeaders.AUTHORIZATION, "Bearer " + caller.getAccessToken())
+                            .contentType(MediaType.APPLICATION_JSON)
+                            .content(objectMapper.writeValueAsString(wrongCurrent)))
+                    .andExpect(status().isBadRequest())
+                    .andExpect(jsonPath("$.errorCode", is("INVALID_PIN")));
+        }
+        mockMvc.perform(put("/api/v1/users/pin")
+                        .header(HttpHeaders.AUTHORIZATION, "Bearer " + caller.getAccessToken())
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content(objectMapper.writeValueAsString(wrongCurrent)))
+                .andExpect(status().isTooManyRequests())
+                .andExpect(jsonPath("$.errorCode", is("RATE_LIMIT_EXCEEDED")));
     }
 }
