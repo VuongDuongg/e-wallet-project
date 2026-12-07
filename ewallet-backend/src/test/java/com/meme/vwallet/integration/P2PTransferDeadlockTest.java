@@ -20,6 +20,8 @@ import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.test.context.SpringBootTest;
 import org.springframework.dao.DeadlockLoserDataAccessException;
+import org.springframework.data.redis.core.RedisTemplate;
+import org.springframework.data.redis.core.ValueOperations;
 import org.springframework.test.context.bean.override.mockito.MockitoBean;
 
 import java.util.ArrayList;
@@ -38,6 +40,7 @@ import java.util.concurrent.atomic.AtomicInteger;
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.Mockito.doAnswer;
+import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.when;
 
 @SpringBootTest
@@ -64,6 +67,9 @@ class P2PTransferDeadlockTest {
     @MockitoBean
     private IdempotencyService idempotencyService;
 
+    @MockitoBean
+    private RedisTemplate<String, Object> redisTemplate;
+
     private final Map<String, Object> lockMap = new ConcurrentHashMap<>();
 
     private User userA;
@@ -72,6 +78,9 @@ class P2PTransferDeadlockTest {
     @BeforeEach
     void setUp() {
         lockMap.clear();
+        @SuppressWarnings("unchecked")
+        ValueOperations<String, Object> valueOperations = mock(ValueOperations.class);
+        when(redisTemplate.opsForValue()).thenReturn(valueOperations);
         when(idempotencyService.formatTransferKey(any(), any()))
                 .thenAnswer(inv -> "idemp:transfer:" + inv.getArgument(0) + ":" + inv.getArgument(1));
         when(idempotencyService.acquireLock(any()))

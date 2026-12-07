@@ -1,5 +1,6 @@
 package com.meme.vwallet.controller;
 
+import com.meme.vwallet.dto.request.ChangePinRequest;
 import com.meme.vwallet.dto.request.PinSetupRequest;
 import com.meme.vwallet.dto.response.UserLookupResponse;
 import com.meme.vwallet.dto.response.UserMeResponse;
@@ -13,6 +14,7 @@ import org.springframework.http.HttpStatus;
 import org.springframework.http.ResponseEntity;
 import org.springframework.web.bind.annotation.GetMapping;
 import org.springframework.web.bind.annotation.PostMapping;
+import org.springframework.web.bind.annotation.PutMapping;
 import org.springframework.web.bind.annotation.RequestBody;
 import org.springframework.web.bind.annotation.RequestMapping;
 import org.springframework.web.bind.annotation.RequestParam;
@@ -43,6 +45,23 @@ public class UserController {
         return ResponseEntity.ok(Map.of(
                 "success", true,
                 "message", "Cài đặt mã PIN giao dịch thành công"
+        ));
+    }
+
+    @PutMapping("/pin")
+    public ResponseEntity<Map<String, Object>> changePin(
+            @CurrentUser Long userId,
+            @Valid @RequestBody ChangePinRequest request
+    ) {
+        if (!request.getNewPin().equals(request.getConfirmNewPin())) {
+            throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "Mã PIN mới xác nhận không khớp");
+        }
+
+        userService.changePin(userId, request.getCurrentPin(), request.getNewPin());
+
+        return ResponseEntity.ok(Map.of(
+                "success", true,
+                "message", "Đổi mã PIN giao dịch thành công"
         ));
     }
 
