@@ -12,8 +12,8 @@ import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.CopyOnWriteArrayList;
 
 /**
- * Thread-safe in-memory registry of active SSE emitters per user.
- * Enforces a per-user connection cap by evicting and completing the oldest emitter.
+ * Bộ quản lý các kết nối SSE (Server-Sent Events) đang mở theo từng user trên bộ nhớ.
+ * Giới hạn số kết nối đồng thời mỗi user bằng cách chủ động đóng và loại bỏ emitter cũ nhất.
  */
 @Slf4j
 @Service
@@ -29,7 +29,7 @@ public class SseEmitterRegistry {
 
     public SseEmitter register(Long userId) {
         if (userId == null) {
-            throw new IllegalArgumentException("userId must not be null");
+            throw new IllegalArgumentException("userId không được để trống");
         }
         SseEmitter emitter = createEmitter();
         emitter.onCompletion(() -> removeEmitter(userId, emitter));
@@ -60,6 +60,7 @@ public class SseEmitterRegistry {
             }
         }
 
+        // Đóng các kết nối cũ ngoài khối synchronized để tránh giữ lock bộ nhớ trong lúc I/O mạng
         for (SseEmitter old : evicted) {
             try {
                 old.complete();
@@ -88,6 +89,7 @@ public class SseEmitterRegistry {
                 }
                 emitter.send(eventBuilder);
             } catch (Exception ex) {
+                // Kết nối client đã ngắt: gỡ emitter chết khỏi registry để tránh rò rỉ bộ nhớ
                 log.debug("Removing dead SSE emitter for userId={}: {}", userId, ex.getMessage());
                 removeEmitter(userId, emitter);
                 try {
