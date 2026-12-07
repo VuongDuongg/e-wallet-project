@@ -15,7 +15,7 @@ import org.springframework.web.bind.annotation.RequestMapping;
 import org.springframework.web.bind.annotation.RestController;
 
 /**
- * REST controller for generating and parsing signed transfer QR codes.
+ * REST controller tạo mã QR nhận tiền và giải mã/xác thực chữ ký mã QR chuyển khoản.
  */
 @RestController
 @RequestMapping("/api/v1/qr")
