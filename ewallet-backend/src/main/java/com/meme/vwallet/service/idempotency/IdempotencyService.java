@@ -9,6 +9,10 @@ import tools.jackson.databind.ObjectMapper;
 import java.time.Duration;
 import java.util.Optional;
 
+/**
+ * Service chống trùng lặp giao dịch phân tán dùng Redis:
+ * giữ khóa tạm (SETNX 120s) khi giao dịch đang chạy và lưu biên lai JSON 24h sau khi thành công.
+ */
 @Slf4j
 @Service
 @RequiredArgsConstructor
@@ -21,24 +25,22 @@ public class IdempotencyService {
     private final ObjectMapper objectMapper;
 
     /**
-     * Formats namespaced Redis idempotency key for P2P transfer.
+     * Khóa giao dịch theo namespace user cho luồng chuyển tiền P2P để hai user khác nhau không đụng key.
      */
     public String formatTransferKey(Long senderUserId, String idempotencyKey) {
         return "idemp:transfer:" + senderUserId + ":" + idempotencyKey;
     }
 
     /**
-     * Formats namespaced Redis idempotency key for cash-out withdrawal.
+     * Khóa giao dịch theo namespace user cho luồng rút tiền.
      */
     public String formatWithdrawKey(Long userId, String idempotencyKey) {
         return "idemp:withdraw:" + userId + ":" + idempotencyKey;
     }
 
     /**
-     * Acquires a distributed lock with 120s TTL using SETNX.
-     *
-     * @param key the Redis idempotency key
-     * @return true if the lock was acquired, false if already locked/processed
+     * Giữ khóa phân tán bằng Redis SETNX với TTL 120s.
+     * Trả về false nếu cùng khóa đang được xử lý hoặc đã tồn tại biên lai.
      */
     public boolean acquireLock(String key) {
         Boolean acquired = redisTemplate.opsForValue().setIfAbsent(key, PROCESSING_STATUS, DEFAULT_LOCK_TTL);
@@ -46,20 +48,14 @@ public class IdempotencyService {
     }
 
     /**
-     * Releases/evicts the idempotency lock key from Redis immediately.
-     *
-     * @param key the Redis idempotency key
+     * Giải phóng ngay khóa idempotency trên Redis (chỉ gọi khi giao dịch gặp lỗi trước lúc commit).
      */
     public void releaseLock(String key) {
         redisTemplate.delete(key);
     }
 
     /**
-     * Stores serialized receipt JSON in Redis with the specified TTL.
-     *
-     * @param key the Redis idempotency key
-     * @param receiptPayload the receipt payload object to store
-     * @param ttl the duration to retain the receipt
+     * Lưu kết quả biên lai dạng JSON vào Redis với TTL (thường 24h) để các lần retry sau trả về ngay 200 OK.
      */
     public void saveReceipt(String key, Object receiptPayload, Duration ttl) {
         try {
@@ -67,17 +63,13 @@ public class IdempotencyService {
             redisTemplate.opsForValue().set(key, json, ttl);
         } catch (Exception e) {
             log.error("Failed to serialize receipt payload for key {}", key, e);
-            throw new RuntimeException("Failed to serialize receipt payload", e);
+            throw new RuntimeException("Không thể tuần tự hóa biên lai giao dịch", e);
         }
     }
 
     /**
-     * Retrieves and deserializes the cached receipt if present.
-     * Returns Optional.empty() if the key is absent or currently in "PROCESSING" state.
-     *
-     * @param key the Redis idempotency key
-     * @param clazz the expected receipt class
-     * @return Optional containing deserialized receipt, or empty
+     * Đọc và giải mã biên lai đã cache trong Redis.
+     * Trả về rỗng nếu key chưa có hoặc trạng thái đang là "PROCESSING".
      */
     public <T> Optional<T> getReceipt(String key, Class<T> clazz) {
         Object value = redisTemplate.opsForValue().get(key);
@@ -95,7 +87,7 @@ public class IdempotencyService {
             }
         } catch (Exception e) {
             log.error("Failed to deserialize receipt payload for key {}", key, e);
-            throw new RuntimeException("Failed to deserialize receipt payload", e);
+            throw new RuntimeException("Không thể giải mã biên lai giao dịch", e);
         }
     }
 }
