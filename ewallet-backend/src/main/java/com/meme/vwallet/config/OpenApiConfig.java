@@ -16,6 +16,7 @@ public class OpenApiConfig {
 
     private static final String SECURITY_SCHEME_NAME = "bearerAuth";
 
+    // Bỏ qua tham số @CurrentUser trên giao diện Swagger vì userId được tự động giải mã từ Bearer JWT
     @PostConstruct
     public void hideCustomPrincipalParameters() {
         SpringDocUtils.getConfig().addAnnotationsToIgnore(CurrentUser.class);
@@ -27,7 +28,7 @@ public class OpenApiConfig {
                 .info(new Info()
                         .title("VWallet Core Engine API")
                         .version("v1")
-                        .description("RESTful APIs for VWallet E-Wallet Core Engine (Authentication, Wallet, VNPay Top-Up, P2P Transfer)"))
+                        .description("Hệ thống RESTful API cho ví điện tử VWallet (Xác thực JWT, Ví, Nạp VNPay, Chuyển tiền P2P, Rút tiền, QR, Thông báo SSE)"))
                 .addSecurityItem(new SecurityRequirement().addList(SECURITY_SCHEME_NAME))
                 .components(new Components()
                         .addSecuritySchemes(SECURITY_SCHEME_NAME, new SecurityScheme()
