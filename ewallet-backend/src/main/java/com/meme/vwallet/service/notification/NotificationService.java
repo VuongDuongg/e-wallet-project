@@ -14,8 +14,8 @@ import org.springframework.transaction.annotation.Transactional;
 import org.springframework.web.server.ResponseStatusException;
 
 /**
- * Service managing user notification inbox queries, read state mutations, and ownership checks.
- * All entity-to-DTO mappings stay inside @Transactional boundaries because spring.jpa.open-in-view=false.
+ * Service quản lý hộp thư thông báo người dùng, cập nhật trạng thái đã đọc và kiểm tra quyền sở hữu.
+ * Toàn bộ việc map Entity -> DTO được giữ bên trong @Transactional vì hệ thống tắt OSIV (open-in-view=false).
  */
 @Service
 @RequiredArgsConstructor
