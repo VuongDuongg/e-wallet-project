@@ -11,8 +11,8 @@ import org.springframework.transaction.event.TransactionalEventListener;
 import tools.jackson.databind.ObjectMapper;
 
 /**
- * Publishes committed transaction events to Kafka after the DB transaction commits.
- * Exceptions are caught and logged so Kafka outages never fail caller flows.
+ * Bộ phát sự kiện giao dịch sang Kafka bất đồng bộ SAU KHI DB đã commit thành công (AFTER_COMMIT).
+ * Mọi ngoại lệ kết nối Kafka đều được bắt và ghi log để sự cố broker không làm ảnh hưởng giao dịch tài chính.
  */
 @Slf4j
 @Component
@@ -25,6 +25,7 @@ public class TransactionEventKafkaPublisher {
     @Value("${vwallet.kafka.topics.transaction-completed:vwallet.transaction.completed}")
     private String topic = "vwallet.transaction.completed";
 
+    // Dùng AFTER_COMMIT + @Async để tách hoàn toàn độ trễ mạng Kafka khỏi giao dịch tiền tệ đã chốt trong DB
     @Async
     @TransactionalEventListener(phase = TransactionPhase.AFTER_COMMIT)
     public void onTransactionCompleted(TransactionCompletedEvent event) {
