@@ -21,7 +21,7 @@ import java.io.IOException;
 import java.util.Map;
 
 /**
- * REST inbox and SSE real-time notification stream endpoints.
+ * REST API cho hộp thư thông báo và luồng đẩy sự kiện thời gian thực qua SSE.
  */
 @Slf4j
 @RestController
