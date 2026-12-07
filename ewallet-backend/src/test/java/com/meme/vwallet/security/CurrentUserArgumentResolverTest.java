@@ -138,7 +138,7 @@ class CurrentUserArgumentResolverTest {
                 .satisfies(ex -> {
                     ResponseStatusException rse = (ResponseStatusException) ex;
                     assertThat(rse.getStatusCode()).isEqualTo(HttpStatus.UNAUTHORIZED);
-                    assertThat(rse.getReason()).isEqualTo("Unauthenticated request");
+                    assertThat(rse.getReason()).isEqualTo("Yêu cầu xác thực tài khoản");
                 });
     }
 
@@ -153,7 +153,7 @@ class CurrentUserArgumentResolverTest {
                 .satisfies(ex -> {
                     ResponseStatusException rse = (ResponseStatusException) ex;
                     assertThat(rse.getStatusCode()).isEqualTo(HttpStatus.UNAUTHORIZED);
-                    assertThat(rse.getReason()).isEqualTo("Unauthenticated request");
+                    assertThat(rse.getReason()).isEqualTo("Yêu cầu xác thực tài khoản");
                 });
     }
 
@@ -171,7 +171,7 @@ class CurrentUserArgumentResolverTest {
                 .satisfies(ex -> {
                     ResponseStatusException rse = (ResponseStatusException) ex;
                     assertThat(rse.getStatusCode()).isEqualTo(HttpStatus.UNAUTHORIZED);
-                    assertThat(rse.getReason()).isEqualTo("Unauthenticated request");
+                    assertThat(rse.getReason()).isEqualTo("Yêu cầu xác thực tài khoản");
                 });
     }
 }
