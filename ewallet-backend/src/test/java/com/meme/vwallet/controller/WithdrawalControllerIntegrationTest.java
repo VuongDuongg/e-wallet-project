@@ -347,4 +347,54 @@ class WithdrawalControllerIntegrationTest {
                 .andExpect(status().isBadRequest())
                 .andExpect(jsonPath("$.errorCode", is("BAD_REQUEST")));
     }
+
+    @Test
+    @DisplayName("POST /api/v1/withdrawals - Retrying same Idempotency-Key after Redis eviction returns DB fallback receipt without duplicate debit")
+    void withdraw_afterRedisEviction_dbFallbackReturnsExistingReceipt() throws Exception {
+        AuthResponse auth = registerUserWithPinAndBalance("0914000004", "DB Fallback User", "123456", 1_000_000L);
+        String key = "wd-db-fallback-1";
+
+        WithdrawalRequest req = WithdrawalRequest.builder()
+                .bankCode("ACB")
+                .bankAccountNumber("1122334455")
+                .accountHolderName("DB FALLBACK USER")
+                .amount(250_000L)
+                .pin("123456")
+                .build();
+
+        MvcResult firstResult = mockMvc.perform(post("/api/v1/withdrawals")
+                        .header(HttpHeaders.AUTHORIZATION, "Bearer " + auth.getAccessToken())
+                        .header("Idempotency-Key", key)
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content(objectMapper.writeValueAsString(req)))
+                .andExpect(status().isOk())
+                .andReturn();
+
+        WithdrawalResponse firstResponse = objectMapper.readValue(
+                firstResult.getResponse().getContentAsString(),
+                WithdrawalResponse.class
+        );
+
+        // Simulate Redis restart / TTL eviction
+        redisStore.clear();
+
+        MvcResult retryResult = mockMvc.perform(post("/api/v1/withdrawals")
+                        .header(HttpHeaders.AUTHORIZATION, "Bearer " + auth.getAccessToken())
+                        .header("Idempotency-Key", key)
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content(objectMapper.writeValueAsString(req)))
+                .andExpect(status().isOk())
+                .andReturn();
+
+        WithdrawalResponse retryResponse = objectMapper.readValue(
+                retryResult.getResponse().getContentAsString(),
+                WithdrawalResponse.class
+        );
+
+        assertThat(retryResponse.getWithdrawalId()).isEqualTo(firstResponse.getWithdrawalId());
+        assertThat(retryResponse.getTransactionId()).isEqualTo(firstResponse.getTransactionId());
+        assertThat(retryResponse.getBalanceAfter()).isEqualTo(750_000L);
+        assertThat(walletRepository.findByUserId(auth.getUserId()).orElseThrow().getBalance()).isEqualTo(750_000L);
+        assertThat(withdrawalRepository.count()).isEqualTo(1L);
+    }
 }

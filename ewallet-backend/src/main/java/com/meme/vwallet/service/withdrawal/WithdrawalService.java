@@ -6,10 +6,12 @@ import com.meme.vwallet.service.user.UserService;
 
 import com.meme.vwallet.dto.request.WithdrawalRequest;
 import com.meme.vwallet.dto.response.WithdrawalResponse;
+import com.meme.vwallet.entity.LedgerEntry;
 import com.meme.vwallet.entity.Transaction;
 import com.meme.vwallet.entity.User;
 import com.meme.vwallet.entity.Wallet;
 import com.meme.vwallet.entity.Withdrawal;
+import com.meme.vwallet.entity.enums.EntryType;
 import com.meme.vwallet.entity.enums.TransactionStatus;
 import com.meme.vwallet.entity.enums.TransactionType;
 import com.meme.vwallet.entity.enums.WalletStatus;
@@ -31,6 +33,7 @@ import org.springframework.transaction.support.TransactionTemplate;
 
 import java.time.Duration;
 import java.time.Instant;
+import java.util.List;
 import java.util.Optional;
 import java.util.UUID;
 
@@ -90,15 +93,23 @@ public class WithdrawalService {
         try {
             validateAmountBounds(request.getAmount());
 
+            // Validate user status and PIN outside the DB write transaction so BCrypt
+            // does not hold a connection pool slot or rollback failed-attempt counters.
+            User user = userService.findById(userId);
+            if (!"ACTIVE".equals(user.getStatus())) {
+                throw new UserLockedException();
+            }
+            userService.verifyPin(userId, request.getPin());
+
             response = transactionTemplate.execute(
-                    status -> executeWithdrawTx(userId, idempotencyKey, request)
+                    status -> executeWithdrawTx(user, idempotencyKey, request)
             );
             if (response == null) {
                 throw new IllegalStateException("Withdrawal transaction returned null response");
             }
         } catch (Exception e) {
             log.error("Withdrawal failed for userId: {}, error: {}", userId, e.getMessage());
-            idempotencyService.releaseLock(redisKey);
+            safeReleaseLock(redisKey);
             throw e;
         }
 
@@ -119,11 +130,16 @@ public class WithdrawalService {
         }
     }
 
-    private WithdrawalResponse executeWithdrawTx(Long userId, String idempotencyKey, WithdrawalRequest request) {
-        User user = userService.findById(userId);
-        if (!"ACTIVE".equals(user.getStatus())) {
-            throw new UserLockedException();
+    private void safeReleaseLock(String redisKey) {
+        try {
+            idempotencyService.releaseLock(redisKey);
+        } catch (Exception ex) {
+            log.warn("Failed to release withdrawal idempotency lock for key {}: {}", redisKey, ex.getMessage());
         }
+    }
+
+    private WithdrawalResponse executeWithdrawTx(User user, String idempotencyKey, WithdrawalRequest request) {
+        Long userId = user.getId();
 
         Long userWalletId = walletRepository.findIdByUserId(userId)
                 .orElseThrow(() -> new WalletException("Không tìm thấy ví của người dùng"));
@@ -131,7 +147,26 @@ public class WithdrawalService {
             throw new WalletException("Không thể rút tiền từ ví hệ thống");
         }
 
-        userService.verifyPin(userId, request.getPin());
+        String hashedIdempotencyKey = DigestUtils.sha256Hex("WD:" + userId + ":" + idempotencyKey);
+
+        // DB-level idempotency fallback if Redis cache is missing or TTL expired
+        Optional<Transaction> existingTxOpt = transactionRepository.findByIdempotencyKey(hashedIdempotencyKey);
+        if (existingTxOpt.isPresent()) {
+            Transaction existingTx = existingTxOpt.get();
+            if (existingTx.getSenderWallet() == null
+                    || !existingTx.getSenderWallet().getId().equals(userWalletId)
+                    || existingTx.getType() != TransactionType.WITHDRAW) {
+                throw new IdempotencyConflictException("Idempotency key đã được sử dụng");
+            }
+            Withdrawal existingWithdrawal = withdrawalRepository.findByTransactionId(existingTx.getId())
+                    .orElseThrow(() -> new WalletException("Không tìm thấy thông tin lệnh rút tiền"));
+            Long balanceAfter = resolveBalanceAfter(existingTx);
+            Instant existingCreatedAt = existingWithdrawal.getCreatedAt() != null
+                    ? existingWithdrawal.getCreatedAt()
+                    : existingTx.getCreatedAt();
+            log.info("Returning existing DB withdrawal for hashedIdempotencyKey={}", hashedIdempotencyKey);
+            return buildWithdrawalResponse(existingWithdrawal, existingTx, balanceAfter, existingCreatedAt);
+        }
 
         Long firstId = Math.min(SYSTEM_WALLET_ID, userWalletId);
         Long secondId = Math.max(SYSTEM_WALLET_ID, userWalletId);
@@ -151,7 +186,6 @@ public class WithdrawalService {
             throw new InsufficientBalanceException("Số dư không đủ để thực hiện giao dịch");
         }
 
-        String hashedIdempotencyKey = DigestUtils.sha256Hex("WD:" + userId + ":" + idempotencyKey);
         String bankRef = "MOCK_BANK_" + UUID.randomUUID().toString().replace("-", "").substring(0, 8);
         String description = request.getDescription() != null && !request.getDescription().isBlank()
                 ? request.getDescription()
@@ -201,6 +235,27 @@ public class WithdrawalService {
                 .occurredAt(occurredAt)
                 .build());
 
+        return buildWithdrawalResponse(withdrawal, tx, lockedUserWallet.getBalance(), occurredAt);
+    }
+
+    private Long resolveBalanceAfter(Transaction existingTx) {
+        List<LedgerEntry> entries = ledgerService.getEntriesByTransactionId(existingTx.getId());
+        if (entries != null) {
+            for (LedgerEntry entry : entries) {
+                if (entry.getEntryType() == EntryType.DEBIT) {
+                    return entry.getBalanceAfter();
+                }
+            }
+        }
+        return existingTx.getSenderWallet() != null ? existingTx.getSenderWallet().getBalance() : null;
+    }
+
+    private WithdrawalResponse buildWithdrawalResponse(
+            Withdrawal withdrawal,
+            Transaction tx,
+            Long balanceAfter,
+            Instant createdAt
+    ) {
         return WithdrawalResponse.builder()
                 .success(true)
                 .withdrawalId(withdrawal.getId())
@@ -209,10 +264,10 @@ public class WithdrawalService {
                 .bankAccountNumber(withdrawal.getBankAccountNumber())
                 .accountHolderName(withdrawal.getAccountHolderName())
                 .amount(withdrawal.getAmount())
-                .status(TransactionStatus.COMPLETED)
+                .status(tx.getStatus())
                 .bankRef(withdrawal.getBankRef())
-                .balanceAfter(lockedUserWallet.getBalance())
-                .createdAt(occurredAt)
+                .balanceAfter(balanceAfter)
+                .createdAt(createdAt)
                 .build();
     }
 }

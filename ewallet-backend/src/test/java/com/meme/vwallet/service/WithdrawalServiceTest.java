@@ -7,10 +7,12 @@ import com.meme.vwallet.service.withdrawal.WithdrawalService;
 
 import com.meme.vwallet.dto.request.WithdrawalRequest;
 import com.meme.vwallet.dto.response.WithdrawalResponse;
+import com.meme.vwallet.entity.LedgerEntry;
 import com.meme.vwallet.entity.Transaction;
 import com.meme.vwallet.entity.User;
 import com.meme.vwallet.entity.Wallet;
 import com.meme.vwallet.entity.Withdrawal;
+import com.meme.vwallet.entity.enums.EntryType;
 import com.meme.vwallet.entity.enums.TransactionStatus;
 import com.meme.vwallet.entity.enums.TransactionType;
 import com.meme.vwallet.entity.enums.WalletStatus;
@@ -40,6 +42,7 @@ import org.springframework.transaction.support.TransactionTemplate;
 
 import java.time.Duration;
 import java.time.Instant;
+import java.util.List;
 import java.util.Optional;
 
 import static org.assertj.core.api.Assertions.assertThat;
@@ -321,18 +324,19 @@ class WithdrawalServiceTest {
     }
 
     @Test
-    @DisplayName("withdraw - Wrong PIN throws InvalidPinException and releases idempotency lock")
+    @DisplayName("withdraw - Wrong PIN throws InvalidPinException before opening DB transaction and releases idempotency lock")
     void withdraw_wrongPin_throwsInvalidPinAndReleasesLock() {
         when(idempotencyService.formatWithdrawKey(2L, idempotencyKey)).thenReturn(redisKey);
         when(idempotencyService.getReceipt(redisKey, WithdrawalResponse.class)).thenReturn(Optional.empty());
         when(idempotencyService.acquireLock(redisKey)).thenReturn(true);
         when(userService.findById(2L)).thenReturn(user);
-        when(walletRepository.findIdByUserId(2L)).thenReturn(Optional.of(10L));
         doThrow(new InvalidPinException("Invalid PIN")).when(userService).verifyPin(2L, "123456");
 
         assertThatThrownBy(() -> withdrawalService.withdraw(2L, idempotencyKey, request))
                 .isInstanceOf(InvalidPinException.class);
 
+        verify(transactionTemplate, never()).execute(any());
+        verify(walletRepository, never()).findIdByUserId(any());
         verify(walletRepository, never()).findByIdForUpdate(any());
         verify(idempotencyService).releaseLock(redisKey);
         verify(idempotencyService, never()).saveReceipt(any(), any(), any());
@@ -432,5 +436,83 @@ class WithdrawalServiceTest {
         verify(withdrawalRepository).save(any(Withdrawal.class));
         verify(idempotencyService).saveReceipt(eq(redisKey), any(WithdrawalResponse.class), eq(Duration.ofHours(24)));
         verify(idempotencyService, never()).releaseLock(any());
+    }
+
+    @Test
+    @DisplayName("withdraw - DB idempotency fallback returns existing COMPLETED withdrawal when Redis misses")
+    void withdraw_dbFallbackWhenRedisMisses_returnsExistingWithdrawalWithoutReDebit() {
+        String expectedHashedKey = DigestUtils.sha256Hex("WD:2:" + idempotencyKey);
+        Instant createdAt = Instant.now().minusSeconds(7200);
+        Transaction existingTx = Transaction.builder()
+                .id(610L)
+                .idempotencyKey(expectedHashedKey)
+                .senderWallet(userWallet)
+                .receiverWallet(systemWallet)
+                .amount(200_000L)
+                .type(TransactionType.WITHDRAW)
+                .status(TransactionStatus.COMPLETED)
+                .externalRef("MOCK_BANK_EXIST1")
+                .createdAt(createdAt)
+                .build();
+        Withdrawal existingWd = Withdrawal.builder()
+                .id(88L)
+                .transaction(existingTx)
+                .user(user)
+                .bankCode("VCB")
+                .bankAccountNumber("1234567890")
+                .accountHolderName("NGUYEN VAN A")
+                .amount(200_000L)
+                .bankRef("MOCK_BANK_EXIST1")
+                .createdAt(createdAt)
+                .build();
+        LedgerEntry debitEntry = LedgerEntry.builder()
+                .transaction(existingTx)
+                .wallet(userWallet)
+                .entryType(EntryType.DEBIT)
+                .amount(200_000L)
+                .balanceAfter(800_000L)
+                .build();
+
+        when(idempotencyService.formatWithdrawKey(2L, idempotencyKey)).thenReturn(redisKey);
+        when(idempotencyService.getReceipt(redisKey, WithdrawalResponse.class)).thenReturn(Optional.empty());
+        when(idempotencyService.acquireLock(redisKey)).thenReturn(true);
+        when(userService.findById(2L)).thenReturn(user);
+        when(walletRepository.findIdByUserId(2L)).thenReturn(Optional.of(10L));
+        when(transactionRepository.findByIdempotencyKey(expectedHashedKey)).thenReturn(Optional.of(existingTx));
+        when(withdrawalRepository.findByTransactionId(610L)).thenReturn(Optional.of(existingWd));
+        when(ledgerService.getEntriesByTransactionId(610L)).thenReturn(List.of(debitEntry));
+
+        WithdrawalResponse response = withdrawalService.withdraw(2L, idempotencyKey, request);
+
+        assertThat(response.isSuccess()).isTrue();
+        assertThat(response.getWithdrawalId()).isEqualTo(88L);
+        assertThat(response.getTransactionId()).isEqualTo(610L);
+        assertThat(response.getBankRef()).isEqualTo("MOCK_BANK_EXIST1");
+        assertThat(response.getBalanceAfter()).isEqualTo(800_000L);
+        assertThat(response.getCreatedAt()).isEqualTo(createdAt);
+
+        verify(walletRepository, never()).findByIdForUpdate(any());
+        verify(transactionRepository, never()).save(any());
+        verify(withdrawalRepository, never()).save(any());
+        verify(ledgerService, never()).executeDoubleEntry(any(), any(), any(), any());
+        verify(eventPublisher, never()).publishEvent(any());
+        verify(idempotencyService).saveReceipt(eq(redisKey), eq(response), eq(Duration.ofHours(24)));
+    }
+
+    @Test
+    @DisplayName("withdraw - safeReleaseLock swallows Redis failure so original business exception propagates")
+    void withdraw_releaseLockFails_preservesOriginalException() {
+        when(idempotencyService.formatWithdrawKey(2L, idempotencyKey)).thenReturn(redisKey);
+        when(idempotencyService.getReceipt(redisKey, WithdrawalResponse.class)).thenReturn(Optional.empty());
+        when(idempotencyService.acquireLock(redisKey)).thenReturn(true);
+        when(userService.findById(2L)).thenReturn(user);
+        doThrow(new InvalidPinException("Invalid PIN")).when(userService).verifyPin(2L, "123456");
+        doThrow(new RuntimeException("Redis down")).when(idempotencyService).releaseLock(redisKey);
+
+        assertThatThrownBy(() -> withdrawalService.withdraw(2L, idempotencyKey, request))
+                .isInstanceOf(InvalidPinException.class)
+                .hasMessageContaining("Invalid PIN");
+
+        verify(idempotencyService).releaseLock(redisKey);
     }
 }
