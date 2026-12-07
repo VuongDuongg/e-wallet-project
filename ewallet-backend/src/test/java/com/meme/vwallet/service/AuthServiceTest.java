@@ -11,6 +11,7 @@ import com.meme.vwallet.entity.Wallet;
 import com.meme.vwallet.entity.enums.WalletStatus;
 import com.meme.vwallet.exception.ConflictException;
 import com.meme.vwallet.exception.InvalidTokenTypeException;
+import com.meme.vwallet.exception.RateLimitExceededException;
 import com.meme.vwallet.exception.TokenReuseException;
 import com.meme.vwallet.exception.UserAlreadyExistsException;
 import com.meme.vwallet.exception.UserLockedException;
@@ -254,6 +255,49 @@ class AuthServiceTest {
             assertThatThrownBy(() -> authService.login(request))
                     .isInstanceOf(BadCredentialsException.class)
                     .hasMessageContaining("Số điện thoại hoặc mật khẩu không chính xác");
+        }
+
+        @Test
+        @DisplayName("login - locked after 5 failed password attempts: throws RateLimitExceededException even before DB check")
+        void login_whenLockedByBruteForce_throwsRateLimitExceededException() {
+            LoginRequest request = LoginRequest.builder()
+                    .phoneNumber("0901234567")
+                    .password("Password123")
+                    .build();
+
+            when(redisTemplate.hasKey("auth:login_lock:0901234567")).thenReturn(true);
+
+            assertThatThrownBy(() -> authService.login(request))
+                    .isInstanceOf(RateLimitExceededException.class);
+
+            verify(userRepository, never()).findByPhoneNumber(anyString());
+            verify(passwordEncoder, never()).matches(any(), any());
+        }
+
+        @Test
+        @DisplayName("login - 5th failed attempt sets Redis lock and throws RateLimitExceededException")
+        void login_fifthFailedAttempt_setsLockAndThrowsRateLimitExceededException() {
+            LoginRequest request = LoginRequest.builder()
+                    .phoneNumber("0901234567")
+                    .password("WrongPassword")
+                    .build();
+
+            User user = User.builder()
+                    .id(1L)
+                    .phoneNumber("0901234567")
+                    .passwordHash("encodedPasswordHash")
+                    .status("ACTIVE")
+                    .build();
+
+            when(redisTemplate.hasKey("auth:login_lock:0901234567")).thenReturn(false);
+            when(userRepository.findByPhoneNumber("0901234567")).thenReturn(Optional.of(user));
+            when(passwordEncoder.matches("WrongPassword", "encodedPasswordHash")).thenReturn(false);
+            when(valueOperations.increment("auth:login_fail:0901234567")).thenReturn(5L);
+
+            assertThatThrownBy(() -> authService.login(request))
+                    .isInstanceOf(RateLimitExceededException.class);
+
+            verify(valueOperations).set(eq("auth:login_lock:0901234567"), eq("LOCKED"), eq(Duration.ofMinutes(15)));
         }
 
         @Test
@@ -587,6 +631,21 @@ class AuthServiceTest {
             authService.logout(null, refreshToken);
 
             verify(redisTemplate).delete("auth:refresh:2");
+        }
+
+        @Test
+        @DisplayName("logout - marks grace period revoked so replaying recently rotated token fails with TokenReuseException")
+        void logout_blocksRotatedGracePeriodTokenReplay() {
+            Instant expiresAt = Instant.now().plusSeconds(300);
+            UserPrincipal principal = new UserPrincipal(1L, "0901234567", "Nguyen Van A", "jti-access-1", expiresAt);
+            when(valueOperations.get("auth:last_rotated:1")).thenReturn("old-token-id-123");
+
+            authService.logout(principal, null);
+
+            verify(redisTemplate).delete("auth:refresh:1");
+            verify(redisTemplate).delete("auth:rotated:old-token-id-123");
+            verify(redisTemplate).delete("auth:last_rotated:1");
+            verify(valueOperations).set(eq("auth:logout_revoked:1"), eq("REVOKED"), eq(Duration.ofSeconds(REFRESH_GRACE_PERIOD_SECONDS)));
         }
     }
 }
