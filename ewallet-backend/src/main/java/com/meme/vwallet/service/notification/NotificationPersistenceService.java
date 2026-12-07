@@ -19,9 +19,9 @@ import org.springframework.transaction.support.TransactionTemplate;
 import java.util.Optional;
 
 /**
- * Persists notifications idempotently in an isolated REQUIRES_NEW transaction.
- * Catches DataIntegrityViolationException outside TransactionTemplate.execute()
- * to avoid UnexpectedRollbackException on duplicate inserts.
+ * Lưu thông báo một cách idempotent trong một transaction cô lập hoàn toàn (REQUIRES_NEW).
+ * Bắt {@link DataIntegrityViolationException} BÊN NGOÀI TransactionTemplate.execute()
+ * để tránh Spring đánh dấu rollback-only gây ra UnexpectedRollbackException khi Kafka gửi trùng tin nhắn.
  */
 @Slf4j
 @Service
@@ -69,6 +69,7 @@ public class NotificationPersistenceService {
                         .message(message)
                         .read(false)
                         .build();
+                // Ràng buộc duy nhất uk_notif_idemp(user_id, transaction_id, type) là lớp chặn cuối nếu 2 luồng consumer chạy song song
                 Notification saved = notificationRepository.saveAndFlush(notification);
                 return NotificationResponse.from(saved);
             });
