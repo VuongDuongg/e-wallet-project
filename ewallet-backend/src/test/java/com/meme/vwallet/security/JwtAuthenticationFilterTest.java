@@ -244,7 +244,7 @@ class JwtAuthenticationFilterTest {
         JsonNode jsonNode = objectMapper.readTree(response.getContentAsString());
         assertThat(jsonNode.get("status").asInt()).isEqualTo(401);
         assertThat(jsonNode.get("code").asText()).isEqualTo("INVALID_TOKEN_TYPE");
-        assertThat(jsonNode.get("message").asText()).isEqualTo("Token type không hợp lệ, yêu cầu Access Token");
+        assertThat(jsonNode.get("message").asText()).isEqualTo("Loại token không hợp lệ, yêu cầu Access Token");
         assertThat(SecurityContextHolder.getContext().getAuthentication()).isNull();
     }
 
