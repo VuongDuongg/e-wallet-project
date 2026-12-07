@@ -4,21 +4,35 @@ import com.meme.vwallet.dto.response.ErrorResponse;
 import com.meme.vwallet.dto.response.PageResponse;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
+import org.springframework.dao.DataIntegrityViolationException;
 import org.springframework.data.domain.Page;
 import org.springframework.data.domain.PageImpl;
 import org.springframework.data.domain.PageRequest;
 import org.springframework.http.HttpInputMessage;
+import org.springframework.http.HttpMethod;
 import org.springframework.http.HttpStatus;
 import org.springframework.http.ResponseEntity;
 import org.springframework.http.converter.HttpMessageNotReadableException;
+import org.springframework.security.access.AccessDeniedException;
+import org.springframework.test.web.servlet.MockMvc;
+import org.springframework.test.web.servlet.setup.MockMvcBuilders;
+import org.springframework.web.HttpRequestMethodNotSupportedException;
 import org.springframework.web.bind.MissingServletRequestParameterException;
+import org.springframework.web.bind.annotation.GetMapping;
+import org.springframework.web.bind.annotation.RestController;
 import org.springframework.web.method.annotation.MethodArgumentTypeMismatchException;
+import org.springframework.web.server.ResponseStatusException;
+import org.springframework.web.servlet.resource.NoResourceFoundException;
 
 import java.util.List;
 
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.when;
+import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.post;
+import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.jsonPath;
+import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.status;
+import static org.hamcrest.Matchers.is;
 
 class GlobalExceptionHandlerPhaseCTest {
 
@@ -172,5 +186,79 @@ class GlobalExceptionHandlerPhaseCTest {
         assertThat(response.getBody().getCode()).isEqualTo("BAD_REQUEST");
         assertThat(response.getBody().getErrorCode()).isEqualTo("BAD_REQUEST");
         assertThat(response.getBody().getMessage()).isEqualTo("Dữ liệu JSON không hợp lệ");
+    }
+
+    @Test
+    @DisplayName("domain and framework handlers populate non-null consistent errorCode and HTTP status")
+    void handlers_populateConsistentNonNullErrorCodes() {
+        ResponseEntity<ErrorResponse> insuf = handler.handleInsufficientBalanceException(
+                new InsufficientBalanceException("Số dư không đủ"));
+        assertThat(insuf.getStatusCode()).isEqualTo(HttpStatus.BAD_REQUEST);
+        assertThat(insuf.getBody().getErrorCode()).isEqualTo("INSUFFICIENT_BALANCE");
+        assertThat(insuf.getBody().getCode()).isEqualTo("INSUFFICIENT_BALANCE");
+
+        ResponseEntity<ErrorResponse> wallet = handler.handleWalletException(
+                new WalletException("Ví bị khóa"));
+        assertThat(wallet.getBody().getErrorCode()).isEqualTo("WALLET_ERROR");
+
+        ResponseEntity<ErrorResponse> idemp = handler.handleIdempotencyConflictException(
+                new IdempotencyConflictException("Trùng request"));
+        assertThat(idemp.getBody().getErrorCode()).isEqualTo("IDEMPOTENCY_CONFLICT");
+
+        ResponseEntity<ErrorResponse> rse = handler.handleResponseStatusException(
+                new ResponseStatusException(HttpStatus.NOT_FOUND, "Not found"));
+        assertThat(rse.getStatusCode()).isEqualTo(HttpStatus.NOT_FOUND);
+        assertThat(rse.getBody().getErrorCode()).isEqualTo("NOT_FOUND");
+    }
+
+    @Test
+    @DisplayName("DataIntegrityViolationException, AccessDeniedException, NoResourceFoundException, and wrong HTTP method do not turn into 500")
+    void mvcAndDataExceptions_returnProperHttpStatusesInsteadOf500() throws Exception {
+        MockMvc mvc = MockMvcBuilders.standaloneSetup(new DummyProbeController())
+                .setControllerAdvice(handler)
+                .build();
+
+        mvc.perform(org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get("/api/v1/probe/conflict"))
+                .andExpect(status().isConflict())
+                .andExpect(jsonPath("$.status", is(409)))
+                .andExpect(jsonPath("$.errorCode", is("CONFLICT")));
+
+        mvc.perform(org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get("/api/v1/probe/forbidden"))
+                .andExpect(status().isForbidden())
+                .andExpect(jsonPath("$.status", is(403)))
+                .andExpect(jsonPath("$.errorCode", is("FORBIDDEN")));
+
+        mvc.perform(org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get("/api/v1/probe/not-found"))
+                .andExpect(status().isNotFound())
+                .andExpect(jsonPath("$.status", is(404)))
+                .andExpect(jsonPath("$.errorCode", is("NOT_FOUND")));
+
+        mvc.perform(post("/api/v1/probe"))
+                .andExpect(status().isMethodNotAllowed())
+                .andExpect(jsonPath("$.status", is(405)))
+                .andExpect(jsonPath("$.errorCode", is("METHOD_NOT_ALLOWED")));
+    }
+
+    @RestController
+    static class DummyProbeController {
+        @GetMapping("/api/v1/probe")
+        public String probe() {
+            return "ok";
+        }
+
+        @GetMapping("/api/v1/probe/conflict")
+        public String conflict() {
+            throw new DataIntegrityViolationException("Duplicate key");
+        }
+
+        @GetMapping("/api/v1/probe/forbidden")
+        public String forbidden() {
+            throw new AccessDeniedException("Denied");
+        }
+
+        @GetMapping("/api/v1/probe/not-found")
+        public String notFound() throws NoResourceFoundException {
+            throw new NoResourceFoundException(HttpMethod.GET, "/missing", "/missing");
+        }
     }
 }
