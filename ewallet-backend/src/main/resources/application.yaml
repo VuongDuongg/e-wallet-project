@@ -54,6 +54,10 @@ vwallet:
   topup:
     min-amount: 10000
     max-amount: 50000000
+    pending-ttl-minutes: 30
+    cleanup-interval-ms: 300000
+  scheduling:
+    enabled: true
   qr:
     secret: "${QR_SECRET:dGhpc19pc19hX3Zlcnlfc2VjdXJlXzI1Nl9iaXRfcXJfZGV2X3NlY3JldF9rZXkh}"
     dynamic-ttl-seconds: 900
