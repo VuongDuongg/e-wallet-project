@@ -66,4 +66,30 @@ vwallet:
     max-pool-size: 16
     queue-capacity: 500
 
+info:
+  app:
+    name: VWallet Core Engine
+    description: E-Wallet Backend Service
+    version: "@project.version@"
+
+management:
+  endpoints:
+    web:
+      exposure:
+        include: health,info
+  endpoint:
+    health:
+      show-details: when_authorized
+      probes:
+        enabled: true
+  info:
+    env:
+      enabled: true
+    java:
+      enabled: true
+
+logging:
+  pattern:
+    level: "%5p [req=%X{requestId:-}]"
+
 
