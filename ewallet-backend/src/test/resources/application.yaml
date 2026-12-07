@@ -38,3 +38,31 @@ vwallet:
     refresh-token-expiration-seconds: 604800
     refresh-grace-period-seconds: 30
 
+info:
+  app:
+    name: VWallet Core Engine
+    description: E-Wallet Backend Service
+
+management:
+  endpoints:
+    web:
+      exposure:
+        include: health,info
+  endpoint:
+    health:
+      show-details: when_authorized
+      probes:
+        enabled: true
+  info:
+    env:
+      enabled: true
+    java:
+      enabled: true
+  health:
+    redis:
+      enabled: false
+
+logging:
+  pattern:
+    level: "%5p [req=%X{requestId:-}]"
+
