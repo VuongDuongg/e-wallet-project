@@ -6,6 +6,7 @@ import com.meme.vwallet.entity.User;
 import com.meme.vwallet.exception.InvalidPinException;
 import com.meme.vwallet.exception.PinAlreadySetException;
 import com.meme.vwallet.exception.PinNotSetException;
+import com.meme.vwallet.exception.RateLimitExceededException;
 import com.meme.vwallet.repository.UserRepository;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.DisplayName;
@@ -16,14 +17,20 @@ import org.mockito.ArgumentCaptor;
 import org.mockito.InjectMocks;
 import org.mockito.Mock;
 import org.mockito.junit.jupiter.MockitoExtension;
+import org.springframework.data.redis.core.RedisTemplate;
+import org.springframework.data.redis.core.ValueOperations;
 import org.springframework.security.crypto.password.PasswordEncoder;
 
+import java.time.Duration;
 import java.util.Optional;
 
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatCode;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import static org.mockito.ArgumentMatchers.any;
+import static org.mockito.ArgumentMatchers.anyString;
+import static org.mockito.ArgumentMatchers.eq;
+import static org.mockito.Mockito.lenient;
 import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
@@ -37,6 +44,12 @@ class UserServicePinTest {
     @Mock
     private PasswordEncoder passwordEncoder;
 
+    @Mock
+    private RedisTemplate<String, Object> redisTemplate;
+
+    @Mock
+    private ValueOperations<String, Object> valueOperations;
+
     @InjectMocks
     private UserService userService;
 
@@ -44,6 +57,7 @@ class UserServicePinTest {
 
     @BeforeEach
     void setUp() {
+        lenient().when(redisTemplate.opsForValue()).thenReturn(valueOperations);
         sampleUser = User.builder()
                 .id(1L)
                 .phoneNumber("0901234567")
@@ -109,6 +123,65 @@ class UserServicePinTest {
 
             verify(userRepository).findById(1L);
             verify(passwordEncoder).matches("999999", "$2a$10$encodedPinHashValue");
+        }
+
+        @Test
+        @DisplayName("should lock PIN verification after 5 wrong attempts and throw RateLimitExceededException")
+        void verifyPin_exceedingMaxAttempts_locksWithRateLimitExceeded() {
+            when(userRepository.findById(1L)).thenReturn(Optional.of(sampleUser));
+            when(passwordEncoder.matches("999999", sampleUser.getPinHash())).thenReturn(false);
+            when(valueOperations.increment("auth:pin_fail:1")).thenReturn(5L);
+
+            assertThatThrownBy(() -> userService.verifyPin(1L, "999999"))
+                    .isInstanceOf(RateLimitExceededException.class);
+
+            verify(valueOperations).set(eq("auth:pin_lock:1"), eq("LOCKED"), eq(Duration.ofMinutes(15)));
+
+            when(redisTemplate.hasKey("auth:pin_lock:1")).thenReturn(true);
+            assertThatThrownBy(() -> userService.verifyPin(1L, "123456"))
+                    .isInstanceOf(RateLimitExceededException.class);
+        }
+
+        @Test
+        @DisplayName("should clear PIN failure counter after successful verification")
+        void verifyPin_whenCorrect_resetsFailureCounter() {
+            when(userRepository.findById(1L)).thenReturn(Optional.of(sampleUser));
+            when(passwordEncoder.matches("123456", sampleUser.getPinHash())).thenReturn(true);
+
+            userService.verifyPin(1L, "123456");
+
+            verify(redisTemplate).delete("auth:pin_fail:1");
+        }
+    }
+
+    @Nested
+    @DisplayName("changePin")
+    class ChangePinTests {
+
+        @Test
+        @DisplayName("should verify current PIN and encode new PIN when valid")
+        void changePin_validCurrentPin_updatesPinHash() {
+            when(userRepository.findById(1L)).thenReturn(Optional.of(sampleUser));
+            when(passwordEncoder.matches("123456", sampleUser.getPinHash())).thenReturn(true);
+            when(passwordEncoder.encode("654321")).thenReturn("$2a$10$newUpdatedPinHash");
+            when(userRepository.save(any(User.class))).thenAnswer(inv -> inv.getArgument(0));
+
+            userService.changePin(1L, "123456", "654321");
+
+            verify(userRepository).save(any(User.class));
+            assertThat(sampleUser.getPinHash()).isEqualTo("$2a$10$newUpdatedPinHash");
+        }
+
+        @Test
+        @DisplayName("should throw IllegalArgumentException when new PIN equals current PIN")
+        void changePin_samePin_throwsIllegalArgumentException() {
+            when(userRepository.findById(1L)).thenReturn(Optional.of(sampleUser));
+            when(passwordEncoder.matches("123456", sampleUser.getPinHash())).thenReturn(true);
+
+            assertThatThrownBy(() -> userService.changePin(1L, "123456", "123456"))
+                    .isInstanceOf(IllegalArgumentException.class);
+
+            verify(userRepository, never()).save(any());
         }
     }
 
