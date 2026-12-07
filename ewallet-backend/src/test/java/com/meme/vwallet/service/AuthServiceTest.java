@@ -578,7 +578,7 @@ class AuthServiceTest {
 
             assertThatThrownBy(() -> authService.refreshToken(request))
                     .isInstanceOf(InvalidTokenTypeException.class)
-                    .hasMessageContaining("Token type không hợp lệ, yêu cầu Refresh Token");
+                    .hasMessageContaining("Loại token không hợp lệ, yêu cầu Refresh Token");
         }
 
         @Test
