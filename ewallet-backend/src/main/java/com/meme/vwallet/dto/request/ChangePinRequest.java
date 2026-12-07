@@ -1,4 +1,4 @@
-﻿package com.meme.vwallet.dto.request;
+package com.meme.vwallet.dto.request;
 
 import jakarta.validation.constraints.NotBlank;
 import jakarta.validation.constraints.Pattern;
@@ -13,15 +13,15 @@ import lombok.NoArgsConstructor;
 @AllArgsConstructor
 public class ChangePinRequest {
 
-    @NotBlank(message = "MÃ£ PIN hiá»‡n táº¡i khÃ´ng Ä‘Æ°á»£c Ä‘á»ƒ trá»‘ng")
-    @Pattern(regexp = "^[0-9]{6}$", message = "MÃ£ PIN hiá»‡n táº¡i pháº£i gá»“m Ä‘Ãºng 6 chá»¯ sá»‘")
+    @NotBlank(message = "Mã PIN hiện tại không được để trống")
+    @Pattern(regexp = "^[0-9]{6}$", message = "Mã PIN hiện tại phải gồm đúng 6 chữ số")
     private String currentPin;
 
-    @NotBlank(message = "MÃ£ PIN má»›i khÃ´ng Ä‘Æ°á»£c Ä‘á»ƒ trá»‘ng")
-    @Pattern(regexp = "^[0-9]{6}$", message = "MÃ£ PIN má»›i pháº£i gá»“m Ä‘Ãºng 6 chá»¯ sá»‘")
+    @NotBlank(message = "Mã PIN mới không được để trống")
+    @Pattern(regexp = "^[0-9]{6}$", message = "Mã PIN mới phải gồm đúng 6 chữ số")
     private String newPin;
 
-    @NotBlank(message = "XÃ¡c nháº­n mÃ£ PIN má»›i khÃ´ng Ä‘Æ°á»£c Ä‘á»ƒ trá»‘ng")
-    @Pattern(regexp = "^[0-9]{6}$", message = "XÃ¡c nháº­n mÃ£ PIN má»›i pháº£i gá»“m Ä‘Ãºng 6 chá»¯ sá»‘")
+    @NotBlank(message = "Xác nhận mã PIN mới không được để trống")
+    @Pattern(regexp = "^[0-9]{6}$", message = "Xác nhận mã PIN mới phải gồm đúng 6 chữ số")
     private String confirmNewPin;
 }

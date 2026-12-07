@@ -1,5 +1,6 @@
 package com.meme.vwallet.dto;
 
+import com.meme.vwallet.dto.request.ChangePinRequest;
 import com.meme.vwallet.dto.request.LoginRequest;
 import com.meme.vwallet.dto.request.PinSetupRequest;
 import com.meme.vwallet.dto.request.RefreshTokenRequest;
@@ -213,6 +214,40 @@ class AuthDtoValidationTest {
 
             Set<ConstraintViolation<PinSetupRequest>> violations = validator.validate(req);
             assertThat(violations).isNotEmpty();
+        }
+    }
+
+    @Nested
+    @DisplayName("ChangePinRequest Validation")
+    class ChangePinRequestValidation {
+
+        @Test
+        @DisplayName("valid ChangePinRequest should pass")
+        void validChangePin_shouldPass() {
+            ChangePinRequest req = ChangePinRequest.builder()
+                    .currentPin("123456")
+                    .newPin("654321")
+                    .confirmNewPin("654321")
+                    .build();
+
+            Set<ConstraintViolation<ChangePinRequest>> violations = validator.validate(req);
+            assertThat(violations).isEmpty();
+        }
+
+        @Test
+        @DisplayName("invalid currentPin and newPin should return clean UTF-8 Vietnamese messages")
+        void invalidPins_shouldReturnReadableMessages() {
+            ChangePinRequest req = ChangePinRequest.builder()
+                    .currentPin("12a")
+                    .newPin("")
+                    .confirmNewPin("654321")
+                    .build();
+
+            Set<ConstraintViolation<ChangePinRequest>> violations = validator.validate(req);
+            assertThat(violations)
+                    .extracting(ConstraintViolation::getMessage)
+                    .anyMatch(msg -> msg.contains("Mã PIN hiện tại"))
+                    .anyMatch(msg -> msg.contains("Mã PIN mới"));
         }
     }
 }

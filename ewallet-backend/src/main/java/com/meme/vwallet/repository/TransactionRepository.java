@@ -1,6 +1,8 @@
 package com.meme.vwallet.repository;
 
 import com.meme.vwallet.entity.Transaction;
+import com.meme.vwallet.entity.enums.TransactionStatus;
+import com.meme.vwallet.entity.enums.TransactionType;
 import jakarta.persistence.LockModeType;
 import org.springframework.data.domain.Page;
 import org.springframework.data.domain.Pageable;
@@ -9,10 +11,12 @@ import org.springframework.data.jpa.repository.EntityGraph;
 import org.springframework.data.jpa.repository.JpaRepository;
 import org.springframework.data.jpa.repository.JpaSpecificationExecutor;
 import org.springframework.data.jpa.repository.Lock;
+import org.springframework.data.jpa.repository.Modifying;
 import org.springframework.data.jpa.repository.Query;
 import org.springframework.data.repository.query.Param;
 import org.springframework.stereotype.Repository;
 
+import java.time.Instant;
 import java.util.Optional;
 
 @Repository
@@ -27,4 +31,19 @@ public interface TransactionRepository extends JpaRepository<Transaction, Long>,
     @Override
     @EntityGraph(attributePaths = {"senderWallet", "senderWallet.user", "receiverWallet", "receiverWallet.user"})
     Page<Transaction> findAll(Specification<Transaction> spec, Pageable pageable);
+
+    @Modifying(clearAutomatically = true, flushAutomatically = true)
+    @Query("""
+            UPDATE Transaction t
+               SET t.status = :failedStatus
+             WHERE t.type = :topupType
+               AND t.status = :pendingStatus
+               AND t.createdAt < :cutoff
+            """)
+    int expireStalePendingTransactions(
+            @Param("topupType") TransactionType topupType,
+            @Param("pendingStatus") TransactionStatus pendingStatus,
+            @Param("failedStatus") TransactionStatus failedStatus,
+            @Param("cutoff") Instant cutoff
+    );
 }

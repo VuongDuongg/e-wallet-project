@@ -1,0 +1,40 @@
+spring:
+  datasource:
+    url: "${DB_URL}"
+    username: "${DB_USERNAME}"
+    password: "${DB_PASSWORD}"
+  jpa:
+    show-sql: false
+  sql:
+    init:
+      mode: "${SQL_INIT_MODE:never}"
+  flyway:
+    enabled: "${FLYWAY_ENABLED:true}"
+    baseline-on-migrate: true
+    baseline-version: "0"
+    locations: "${FLYWAY_LOCATIONS:classpath:db/migration}"
+
+vwallet:
+  jwt:
+    secret: "${JWT_SECRET}"
+  qr:
+    secret: "${QR_SECRET}"
+  cors:
+    allowed-origins: "${CORS_ALLOWED_ORIGINS}"
+
+vnpay:
+  tmn-code: "${VNPAY_TMN_CODE}"
+  hash-secret: "${VNPAY_HASH_SECRET}"
+  pay-url: "${VNPAY_PAY_URL:https://sandbox.vnpayment.vn/paymentv2/vpcpay.html}"
+  return-url: "${VNPAY_RETURN_URL}"
+
+springdoc:
+  api-docs:
+    enabled: "${SWAGGER_ENABLED:false}"
+  swagger-ui:
+    enabled: "${SWAGGER_ENABLED:false}"
+
+management:
+  endpoint:
+    health:
+      show-details: never
