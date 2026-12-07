@@ -34,6 +34,7 @@ import tools.jackson.databind.ObjectMapper;
 import java.time.Duration;
 import java.util.Map;
 import java.util.concurrent.ConcurrentHashMap;
+import java.util.concurrent.atomic.AtomicLong;
 
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.hamcrest.Matchers.is;
@@ -127,6 +128,12 @@ class AuthControllerIntegrationTest {
             String key = inv.getArgument(0);
             return redisStore.containsKey(key);
         }).when(redisTemplate).hasKey(anyString());
+
+        doAnswer(inv -> {
+            String key = inv.getArgument(0);
+            AtomicLong counter = (AtomicLong) redisStore.computeIfAbsent(key, k -> new AtomicLong(0L));
+            return counter.incrementAndGet();
+        }).when(valueOperations).increment(anyString());
 
         cleanTestData();
     }
@@ -460,5 +467,92 @@ class AuthControllerIntegrationTest {
                         .header(HttpHeaders.AUTHORIZATION, "Bearer " + auth.getAccessToken()))
                 .andExpect(status().isUnauthorized())
                 .andExpect(jsonPath("$.errorCode", is("TOKEN_REVOKED")));
+    }
+
+    @Test
+    @DisplayName("POST /api/v1/auth/refresh - Replaying old refresh token after logout within 30s grace window returns 401 TOKEN_REUSE_DETECTED")
+    void refresh_afterLogoutWithinGracePeriod_returns401TokenReuseDetected() throws Exception {
+        String phone = "0933441199";
+        RegisterRequest registerRequest = RegisterRequest.builder()
+                .phoneNumber(phone)
+                .fullName("Grace After Logout User")
+                .password("Password123!")
+                .build();
+
+        MvcResult regResult = mockMvc.perform(post("/api/v1/auth/register")
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content(objectMapper.writeValueAsString(registerRequest)))
+                .andExpect(status().isCreated())
+                .andReturn();
+
+        AuthResponse initialAuth = objectMapper.readValue(regResult.getResponse().getContentAsString(), AuthResponse.class);
+        String firstRefreshToken = initialAuth.getRefreshToken();
+
+        // 1. Rotate token once (puts firstRefreshToken's jti into auth:rotated:* cache for 30s)
+        MvcResult rotatedResult = mockMvc.perform(post("/api/v1/auth/refresh")
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content(objectMapper.writeValueAsString(new RefreshTokenRequest(firstRefreshToken))))
+                .andExpect(status().isOk())
+                .andReturn();
+        AuthResponse rotatedAuth = objectMapper.readValue(rotatedResult.getResponse().getContentAsString(), AuthResponse.class);
+
+        // 2. User logs out immediately
+        mockMvc.perform(post("/api/v1/auth/logout")
+                        .header(HttpHeaders.AUTHORIZATION, "Bearer " + rotatedAuth.getAccessToken()))
+                .andExpect(status().isOk());
+
+        // 3. Replaying firstRefreshToken within 30s grace window MUST fail with 401 TOKEN_REUSE_DETECTED
+        mockMvc.perform(post("/api/v1/auth/refresh")
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content(objectMapper.writeValueAsString(new RefreshTokenRequest(firstRefreshToken))))
+                .andExpect(status().isUnauthorized())
+                .andExpect(jsonPath("$.errorCode", is("TOKEN_REUSE_DETECTED")));
+    }
+
+    @Test
+    @DisplayName("POST /api/v1/auth/login - 5 wrong passwords lock account login temporarily and reject correct password with 429")
+    void login_fiveFailedAttempts_locksOutSubsequentLoginWith429() throws Exception {
+        String phone = "0933441188";
+        RegisterRequest registerRequest = RegisterRequest.builder()
+                .phoneNumber(phone)
+                .fullName("Brute Force User")
+                .password("CorrectPass123!")
+                .build();
+
+        mockMvc.perform(post("/api/v1/auth/register")
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content(objectMapper.writeValueAsString(registerRequest)))
+                .andExpect(status().isCreated());
+
+        LoginRequest wrongLogin = LoginRequest.builder()
+                .phoneNumber(phone)
+                .password("WrongPass123!")
+                .build();
+
+        for (int i = 0; i < 4; i++) {
+            mockMvc.perform(post("/api/v1/auth/login")
+                            .contentType(MediaType.APPLICATION_JSON)
+                            .content(objectMapper.writeValueAsString(wrongLogin)))
+                    .andExpect(status().isUnauthorized())
+                    .andExpect(jsonPath("$.errorCode", is("BAD_CREDENTIALS")));
+        }
+
+        // 5th wrong attempt triggers 429 RATE_LIMIT_EXCEEDED
+        mockMvc.perform(post("/api/v1/auth/login")
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content(objectMapper.writeValueAsString(wrongLogin)))
+                .andExpect(status().isTooManyRequests())
+                .andExpect(jsonPath("$.errorCode", is("RATE_LIMIT_EXCEEDED")));
+
+        // Subsequent attempt with correct password is still blocked until lockout expires
+        LoginRequest validLogin = LoginRequest.builder()
+                .phoneNumber(phone)
+                .password("CorrectPass123!")
+                .build();
+        mockMvc.perform(post("/api/v1/auth/login")
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content(objectMapper.writeValueAsString(validLogin)))
+                .andExpect(status().isTooManyRequests())
+                .andExpect(jsonPath("$.errorCode", is("RATE_LIMIT_EXCEEDED")));
     }
 }
