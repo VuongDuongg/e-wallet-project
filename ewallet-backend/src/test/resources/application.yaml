@@ -38,6 +38,8 @@ vwallet:
     access-token-expiration-seconds: 900
     refresh-token-expiration-seconds: 604800
     refresh-grace-period-seconds: 30
+  scheduling:
+    enabled: false
 
 info:
   app:
