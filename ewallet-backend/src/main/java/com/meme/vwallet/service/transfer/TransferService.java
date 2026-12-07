@@ -6,6 +6,8 @@ import com.meme.vwallet.service.user.UserService;
 import com.meme.vwallet.dto.request.TransferRequest;
 import com.meme.vwallet.dto.response.TransferResponse;
 import com.meme.vwallet.exception.IdempotencyConflictException;
+import com.meme.vwallet.exception.InvalidPhoneFormatException;
+import com.meme.vwallet.util.PhoneNumberUtils;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.stereotype.Service;
@@ -92,6 +94,11 @@ public class TransferService {
         }
         if (request.getReceiverPhone() == null || request.getReceiverPhone().isBlank()) {
             throw new IllegalArgumentException("Số điện thoại người nhận không được để trống");
+        }
+        try {
+            PhoneNumberUtils.normalize(request.getReceiverPhone());
+        } catch (IllegalArgumentException ex) {
+            throw new InvalidPhoneFormatException("Số điện thoại người nhận không đúng định dạng Việt Nam");
         }
     }
 

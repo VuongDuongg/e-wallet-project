@@ -13,10 +13,12 @@ import com.meme.vwallet.entity.enums.TransactionType;
 import com.meme.vwallet.entity.enums.WalletStatus;
 import com.meme.vwallet.event.TransactionCompletedEvent;
 import com.meme.vwallet.exception.IdempotencyConflictException;
+import com.meme.vwallet.exception.InvalidPhoneFormatException;
 import com.meme.vwallet.exception.UserLockedException;
 import com.meme.vwallet.exception.WalletException;
 import com.meme.vwallet.repository.TransactionRepository;
 import com.meme.vwallet.repository.WalletRepository;
+import com.meme.vwallet.util.PhoneNumberUtils;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.beans.factory.annotation.Value;
@@ -75,8 +77,15 @@ public class TransferTransactionService {
             return mapToResponse(existingTx, existingTx.getCreatedAt());
         }
 
-        // 3. Validate receiver account and fetch scalar wallet ID
-        User receiverUser = userService.findByPhoneNumber(request.getReceiverPhone());
+        // 3. Normalize phone number, validate receiver account, and fetch scalar wallet ID
+        String normalizedReceiverPhone;
+        try {
+            normalizedReceiverPhone = PhoneNumberUtils.normalize(request.getReceiverPhone());
+        } catch (IllegalArgumentException ex) {
+            throw new InvalidPhoneFormatException("Số điện thoại người nhận không đúng định dạng Việt Nam");
+        }
+
+        User receiverUser = userService.findByPhoneNumber(normalizedReceiverPhone);
         if (systemUserId.equals(receiverUser.getId())) {
             throw new WalletException("Không thể chuyển tiền tới tài khoản hệ thống");
         }

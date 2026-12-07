@@ -15,6 +15,7 @@ import com.meme.vwallet.entity.enums.WalletStatus;
 import com.meme.vwallet.event.TransactionCompletedEvent;
 import com.meme.vwallet.exception.IdempotencyConflictException;
 import com.meme.vwallet.exception.InsufficientBalanceException;
+import com.meme.vwallet.exception.InvalidPhoneFormatException;
 import com.meme.vwallet.exception.UserLockedException;
 import com.meme.vwallet.exception.WalletException;
 import com.meme.vwallet.repository.TransactionRepository;
@@ -351,5 +352,46 @@ class TransferTransactionServiceTest {
                 .isInstanceOf(InsufficientBalanceException.class);
 
         verify(eventPublisher, never()).publishEvent(any());
+    }
+
+    @Test
+    @DisplayName("+84 prefixed receiverPhone is normalized to 0-prefixed Vietnamese phone before looking up user")
+    void executeTransferTx_plus84ReceiverPhone_normalizesBeforeLookup() {
+        request.setReceiverPhone("+84907654321");
+
+        when(userService.findById(2L)).thenReturn(senderUser);
+        when(walletRepository.findIdByUserId(2L)).thenReturn(Optional.of(10L));
+        when(transactionRepository.findByIdempotencyKey(idempotencyKey)).thenReturn(Optional.empty());
+        when(userService.findByPhoneNumber("0907654321")).thenReturn(receiverUser);
+        when(walletRepository.findIdByUserId(3L)).thenReturn(Optional.of(20L));
+        when(walletRepository.findByIdForUpdate(10L)).thenReturn(Optional.of(senderWallet));
+        when(walletRepository.findByIdForUpdate(20L)).thenReturn(Optional.of(receiverWallet));
+        when(transactionRepository.save(any(Transaction.class))).thenAnswer(inv -> {
+            Transaction tx = inv.getArgument(0);
+            tx.setId(202L);
+            return tx;
+        });
+
+        TransferResponse response = transferTransactionService.executeTransferTx(2L, idempotencyKey, request);
+
+        assertThat(response.isSuccess()).isTrue();
+        assertThat(response.getReceiverWalletId()).isEqualTo(20L);
+        verify(userService).findByPhoneNumber("0907654321");
+    }
+
+    @Test
+    @DisplayName("Invalid receiverPhone throws InvalidPhoneFormatException before hitting userRepository or wallet locks")
+    void executeTransferTx_invalidReceiverPhone_throwsInvalidPhoneFormatException() {
+        request.setReceiverPhone("bad-phone");
+
+        when(userService.findById(2L)).thenReturn(senderUser);
+        when(walletRepository.findIdByUserId(2L)).thenReturn(Optional.of(10L));
+        when(transactionRepository.findByIdempotencyKey(idempotencyKey)).thenReturn(Optional.empty());
+
+        assertThatThrownBy(() -> transferTransactionService.executeTransferTx(2L, idempotencyKey, request))
+                .isInstanceOf(InvalidPhoneFormatException.class);
+
+        verify(userService, never()).findByPhoneNumber(any());
+        verify(walletRepository, never()).findByIdForUpdate(any());
     }
 }
