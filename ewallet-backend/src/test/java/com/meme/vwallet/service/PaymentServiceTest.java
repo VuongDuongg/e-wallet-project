@@ -17,6 +17,7 @@ import com.meme.vwallet.entity.enums.TransactionStatus;
 import com.meme.vwallet.entity.enums.TransactionType;
 import com.meme.vwallet.entity.enums.WalletStatus;
 import com.meme.vwallet.event.TransactionCompletedEvent;
+import com.meme.vwallet.exception.UserLockedException;
 import com.meme.vwallet.exception.WalletException;
 import com.meme.vwallet.repository.TransactionRepository;
 import com.meme.vwallet.repository.WalletRepository;
@@ -44,6 +45,7 @@ import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.anyLong;
 import static org.mockito.ArgumentMatchers.anyString;
 import static org.mockito.ArgumentMatchers.eq;
+import static org.mockito.Mockito.lenient;
 import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
@@ -82,6 +84,7 @@ class PaymentServiceTest {
                 .id(2L)
                 .phoneNumber("0901234567")
                 .fullName("Nguyen Van A")
+                .status("ACTIVE")
                 .build();
 
         systemWallet = Wallet.builder()
@@ -98,6 +101,8 @@ class PaymentServiceTest {
                 .currency("VND")
                 .status(WalletStatus.ACTIVE)
                 .build();
+
+        lenient().when(userService.findById(2L)).thenReturn(testUser);
     }
 
     @Nested
@@ -145,6 +150,8 @@ class PaymentServiceTest {
         @Test
         @DisplayName("Should throw WalletException when user wallet not found")
         void shouldThrowWhenUserWalletNotFound() {
+            User anotherUser = User.builder().id(99L).phoneNumber("0909999999").fullName("User 99").status("ACTIVE").build();
+            when(userService.findById(99L)).thenReturn(anotherUser);
             when(walletRepository.findById(1L)).thenReturn(Optional.of(systemWallet));
             when(walletRepository.findByUserId(99L)).thenReturn(Optional.empty());
 
@@ -163,6 +170,32 @@ class PaymentServiceTest {
             assertThatThrownBy(() -> paymentService.initiateTopup(2L, TopupRequest.builder().amount(10000L).build(), "127.0.0.1"))
                     .isInstanceOf(WalletException.class)
                     .hasMessageContaining("Ví người dùng không ở trạng thái hoạt động");
+        }
+
+        @Test
+        @DisplayName("Should throw UserLockedException when user account is not active")
+        void shouldThrowWhenUserIsLocked() {
+            testUser.setStatus("LOCKED");
+
+            assertThatThrownBy(() -> paymentService.initiateTopup(2L, TopupRequest.builder().amount(50000L).build(), "127.0.0.1"))
+                    .isInstanceOf(UserLockedException.class)
+                    .hasMessageContaining("khóa");
+
+            verify(transactionRepository, never()).save(any());
+        }
+
+        @Test
+        @DisplayName("Should reject top-up amounts outside [10000, 50000000] VND")
+        void shouldRejectOutOfRangeTopupAmounts() {
+            assertThatThrownBy(() -> paymentService.initiateTopup(2L, TopupRequest.builder().amount(9999L).build(), "127.0.0.1"))
+                    .isInstanceOf(IllegalArgumentException.class)
+                    .hasMessageContaining("10000");
+
+            assertThatThrownBy(() -> paymentService.initiateTopup(2L, TopupRequest.builder().amount(50_000_001L).build(), "127.0.0.1"))
+                    .isInstanceOf(IllegalArgumentException.class)
+                    .hasMessageContaining("50000000");
+
+            verify(transactionRepository, never()).save(any());
         }
     }
 
@@ -356,8 +389,8 @@ class PaymentServiceTest {
         }
 
         @Test
-        @DisplayName("Webhook with locked user wallet throws WalletException")
-        void shouldThrowWhenUserWalletInactiveInWebhook() {
+        @DisplayName("Webhook with locked user wallet marks transaction FAILED and returns RspCode 99 instead of throwing HTTP 400")
+        void shouldReturn99AndMarkFailedWhenUserWalletInactiveInWebhook() {
             userWallet.setStatus(WalletStatus.LOCKED);
             Transaction tx = Transaction.builder()
                     .id(2002L)
@@ -372,15 +405,77 @@ class PaymentServiceTest {
             params.put("vnp_TxnRef", "2002");
             params.put("vnp_Amount", "50000000");
             params.put("vnp_ResponseCode", "00");
+            params.put("vnp_TransactionNo", "VNPay_LOCKED");
 
             when(vnpayService.verifySignature(params)).thenReturn(true);
             when(transactionRepository.findByIdForUpdate(2002L)).thenReturn(Optional.of(tx));
             when(walletRepository.findByIdForUpdate(1L)).thenReturn(Optional.of(systemWallet));
             when(walletRepository.findByIdForUpdate(2L)).thenReturn(Optional.of(userWallet));
 
-            assertThatThrownBy(() -> paymentService.processWebhook(params))
-                    .isInstanceOf(WalletException.class)
-                    .hasMessageContaining("Ví người dùng không ở trạng thái hoạt động");
+            VnpayIpnResponse response = paymentService.processWebhook(params);
+
+            assertThat(response.getRspCode()).isEqualTo("99");
+            assertThat(tx.getStatus()).isEqualTo(TransactionStatus.FAILED);
+            verify(transactionRepository).save(tx);
+            verify(ledgerService, never()).executeDoubleEntry(any(), any(), any(), anyLong());
+            verify(eventPublisher, never()).publishEvent(any());
+        }
+
+        @Test
+        @DisplayName("Webhook refuses transition from FAILED to COMPLETED on late replay")
+        void shouldRejectLateSuccessWebhookWhenTransactionAlreadyFailed() {
+            Transaction tx = Transaction.builder()
+                    .id(2002L)
+                    .senderWallet(systemWallet)
+                    .receiverWallet(userWallet)
+                    .amount(500000L)
+                    .status(TransactionStatus.FAILED)
+                    .type(TransactionType.TOPUP)
+                    .build();
+
+            Map<String, String> params = new HashMap<>();
+            params.put("vnp_TxnRef", "2002");
+            params.put("vnp_Amount", "50000000");
+            params.put("vnp_ResponseCode", "00");
+
+            when(vnpayService.verifySignature(params)).thenReturn(true);
+            when(transactionRepository.findByIdForUpdate(2002L)).thenReturn(Optional.of(tx));
+
+            VnpayIpnResponse response = paymentService.processWebhook(params);
+
+            assertThat(response.getRspCode()).isEqualTo("02");
+            assertThat(tx.getStatus()).isEqualTo(TransactionStatus.FAILED);
+            verify(walletRepository, never()).findByIdForUpdate(anyLong());
+            verify(ledgerService, never()).executeDoubleEntry(any(), any(), any(), anyLong());
+            verify(eventPublisher, never()).publishEvent(any());
+        }
+
+        @Test
+        @DisplayName("Webhook ignores non-TOPUP transaction reference and returns RspCode 01")
+        void shouldReturn01WhenTransactionIsNotTopup() {
+            Transaction tx = Transaction.builder()
+                    .id(2002L)
+                    .senderWallet(systemWallet)
+                    .receiverWallet(userWallet)
+                    .amount(500000L)
+                    .status(TransactionStatus.PENDING)
+                    .type(TransactionType.P2P_TRANSFER)
+                    .build();
+
+            Map<String, String> params = new HashMap<>();
+            params.put("vnp_TxnRef", "2002");
+            params.put("vnp_Amount", "50000000");
+            params.put("vnp_ResponseCode", "00");
+
+            when(vnpayService.verifySignature(params)).thenReturn(true);
+            when(transactionRepository.findByIdForUpdate(2002L)).thenReturn(Optional.of(tx));
+
+            VnpayIpnResponse response = paymentService.processWebhook(params);
+
+            assertThat(response.getRspCode()).isEqualTo("01");
+            assertThat(response.getMessage()).isEqualTo("Order Not Found");
+            verify(walletRepository, never()).findByIdForUpdate(anyLong());
+            verify(ledgerService, never()).executeDoubleEntry(any(), any(), any(), anyLong());
         }
 
         @Test
