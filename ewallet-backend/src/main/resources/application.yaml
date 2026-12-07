@@ -2,9 +2,9 @@ spring:
   application:
     name: vwallet
   datasource:
-    url: jdbc:mysql://localhost:3306/vwallet?useSSL=false&serverTimezone=UTC&allowPublicKeyRetrieval=true
-    username: vwallet_user
-    password: vwallet_password
+    url: "${DB_URL:jdbc:mysql://localhost:3306/vwallet?useSSL=false&serverTimezone=UTC&allowPublicKeyRetrieval=true}"
+    username: "${DB_USERNAME:vwallet_user}"
+    password: "${DB_PASSWORD:vwallet_password}"
     driver-class-name: com.mysql.cj.jdbc.Driver
   jpa:
     open-in-view: false
@@ -16,8 +16,9 @@ spring:
         format_sql: true
   data:
     redis:
-      host: localhost
-      port: 6379
+      host: "${REDIS_HOST:localhost}"
+      port: "${REDIS_PORT:6379}"
+      password: "${REDIS_PASSWORD:}"
   kafka:
     bootstrap-servers: "${KAFKA_BOOTSTRAP_SERVERS:localhost:9092}"
     producer:
@@ -32,7 +33,7 @@ spring:
       value-deserializer: org.apache.kafka.common.serialization.StringDeserializer
   sql:
     init:
-      mode: always
+      mode: "${SQL_INIT_MODE:always}"
 
 vwallet:
   jwt:
@@ -65,6 +66,18 @@ vwallet:
     core-pool-size: 4
     max-pool-size: 16
     queue-capacity: 500
+
+vnpay:
+  tmn-code: "${VNPAY_TMN_CODE:VWALLET1}"
+  hash-secret: "${VNPAY_HASH_SECRET:SECRETKEY1234567890123456789012}"
+  pay-url: "${VNPAY_PAY_URL:https://sandbox.vnpayment.vn/paymentv2/vpcpay.html}"
+  return-url: "${VNPAY_RETURN_URL:http://localhost:8080/api/v1/payments/vnpay-return}"
+
+springdoc:
+  api-docs:
+    enabled: "${SWAGGER_ENABLED:true}"
+  swagger-ui:
+    enabled: "${SWAGGER_ENABLED:true}"
 
 info:
   app:
