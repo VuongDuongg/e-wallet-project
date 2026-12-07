@@ -33,7 +33,12 @@ spring:
       value-deserializer: org.apache.kafka.common.serialization.StringDeserializer
   sql:
     init:
-      mode: "${SQL_INIT_MODE:always}"
+      mode: "${SQL_INIT_MODE:never}"
+  flyway:
+    enabled: "${FLYWAY_ENABLED:true}"
+    baseline-on-migrate: true
+    baseline-version: "0"
+    locations: "${FLYWAY_LOCATIONS:classpath:db/migration,classpath:db/seed}"
 
 vwallet:
   jwt:
