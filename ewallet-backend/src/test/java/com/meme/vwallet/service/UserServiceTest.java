@@ -88,7 +88,7 @@ class UserServiceTest {
 
             assertThatThrownBy(() -> userService.verifyPin(1L, "999999"))
                     .isInstanceOf(InvalidPinException.class)
-                    .hasMessageContaining("Invalid PIN");
+                    .hasMessageContaining("Mã PIN không chính xác");
 
             verify(userRepository).findById(1L);
             verify(passwordEncoder).matches("999999", "$2a$10$encodedPinHashValue");
