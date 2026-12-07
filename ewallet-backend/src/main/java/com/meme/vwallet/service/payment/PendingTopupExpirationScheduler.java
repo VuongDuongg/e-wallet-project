@@ -6,7 +6,7 @@ import org.springframework.scheduling.annotation.Scheduled;
 import org.springframework.stereotype.Component;
 
 /**
- * Periodically transitions stale PENDING VNPay TOPUP transactions past their payment window to FAILED.
+ * Tác vụ nền định kỳ chuyển các lệnh nạp VNPay PENDING quá hạn sang trạng thái FAILED.
  */
 @Slf4j
 @Component

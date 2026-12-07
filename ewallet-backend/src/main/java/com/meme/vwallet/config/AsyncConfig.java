@@ -12,8 +12,8 @@ import java.util.concurrent.Executor;
 import java.util.concurrent.ThreadPoolExecutor;
 
 /**
- * Configures a bounded ThreadPoolTaskExecutor for @Async workloads such as
- * post-commit Kafka event publishing so burst traffic cannot spawn unbounded threads.
+ * Cấu hình ThreadPoolTaskExecutor giới hạn tài nguyên cho các tác vụ @Async (như đẩy sự kiện Kafka sau commit),
+ * sử dụng CallerRunsPolicy để giảm áp lực khi lưu lượng tăng đột biến thay vì làm cạn thread hoặc rơi tác vụ.
  */
 @Slf4j
 @Configuration

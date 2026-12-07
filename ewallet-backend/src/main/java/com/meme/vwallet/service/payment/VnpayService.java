@@ -58,7 +58,7 @@ public class VnpayService {
     }
 
     /**
-     * Builds payment URL for VNPay gateway with alphabetically sorted query parameters and HMAC-SHA512 signature.
+     * Tạo URL thanh toán VNPay với các tham số được sắp xếp theo thứ tự bảng chữ cái và ký HMAC-SHA512.
      */
     public String createPaymentUrl(Long transactionId, Long amountVnd, String orderInfo, String ipAddress) {
         if (amountVnd == null || amountVnd <= 0) {
@@ -120,7 +120,7 @@ public class VnpayService {
     }
 
     /**
-     * Verifies the HMAC-SHA512 signature in incoming webhook / return callback with specified secret key.
+     * Kiểm tra chữ ký HMAC-SHA512 từ callback của VNPay bằng MessageDigest.isEqual (chống Timing Attack).
      */
     public boolean verifySignature(Map<String, String> params, String secretKey) {
         if (params == null || secretKey == null || secretKey.isBlank()) {
@@ -164,7 +164,7 @@ public class VnpayService {
      */
     public String hmacSHA512(String key, String data) {
         if (key == null || data == null) {
-            throw new IllegalArgumentException("Key and data cannot be null for HMAC-SHA512 computation");
+            throw new IllegalArgumentException("Khóa và dữ liệu ký HMAC-SHA512 không được để trống");
         }
         try {
             Mac hmac512 = Mac.getInstance(HMAC_SHA512);
@@ -173,7 +173,7 @@ public class VnpayService {
             byte[] result = hmac512.doFinal(data.getBytes(StandardCharsets.UTF_8));
             return HexFormat.of().formatHex(result);
         } catch (Exception ex) {
-            throw new RuntimeException("Error computing HMAC-SHA512", ex);
+            throw new RuntimeException("Lỗi khi tính chữ ký HMAC-SHA512", ex);
         }
     }
 }

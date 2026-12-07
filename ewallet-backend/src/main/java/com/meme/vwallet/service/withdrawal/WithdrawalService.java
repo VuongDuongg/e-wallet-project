@@ -38,7 +38,7 @@ import java.util.Optional;
 import java.util.UUID;
 
 /**
- * Service handling idempotent cash-out withdrawals via double-entry ledger settlement.
+ * Service xử lý rút tiền có idempotency và hạch toán sổ cái kép về ví dự trữ hệ thống.
  */
 @Slf4j
 @Service
@@ -64,8 +64,8 @@ public class WithdrawalService {
     private long maxAmount = 50_000_000L;
 
     /**
-     * Executes an idempotent withdrawal from the user's wallet to an external bank account.
-     * Redis idempotency check/locking happens outside the DB transaction boundary.
+     * Thực hiện lệnh rút tiền idempotent về tài khoản ngân hàng.
+     * Toàn bộ kiểm tra Redis idempotency và verify PIN nằm NGOÀI transaction DB để giảm thời gian giữ connection pool.
      */
     public WithdrawalResponse withdraw(Long userId, String idempotencyKey, WithdrawalRequest request) {
         if (idempotencyKey == null || idempotencyKey.isBlank()) {
@@ -93,8 +93,8 @@ public class WithdrawalService {
         try {
             validateAmountBounds(request.getAmount());
 
-            // Validate user status and PIN outside the DB write transaction so BCrypt
-            // does not hold a connection pool slot or rollback failed-attempt counters.
+            // Kiểm tra trạng thái user và PIN BCrypt trước khi mở DB write transaction
+            // nhằm tránh giữ connection pool lâu hoặc làm rollback bộ đếm sai PIN khi ném ngoại lệ
             User user = userService.findById(userId);
             if (!"ACTIVE".equals(user.getStatus())) {
                 throw new UserLockedException();
@@ -105,7 +105,7 @@ public class WithdrawalService {
                     status -> executeWithdrawTx(user, idempotencyKey, request)
             );
             if (response == null) {
-                throw new IllegalStateException("Withdrawal transaction returned null response");
+                throw new IllegalStateException("Giao dịch rút tiền không trả về kết quả");
             }
         } catch (Exception e) {
             log.error("Withdrawal failed for userId: {}, error: {}", userId, e.getMessage());
@@ -147,9 +147,10 @@ public class WithdrawalService {
             throw new WalletException("Không thể rút tiền từ ví hệ thống");
         }
 
+        // Hash idempotencyKey sang SHA-256 (64 ký tự) để không vượt quá độ dài cột VARCHAR(64) khi tra cứu DB fallback
         String hashedIdempotencyKey = DigestUtils.sha256Hex("WD:" + userId + ":" + idempotencyKey);
 
-        // DB-level idempotency fallback if Redis cache is missing or TTL expired
+        // Dự phòng idempotency ở tầng DB nếu Redis bị mất cache hoặc hết TTL
         Optional<Transaction> existingTxOpt = transactionRepository.findByIdempotencyKey(hashedIdempotencyKey);
         if (existingTxOpt.isPresent()) {
             Transaction existingTx = existingTxOpt.get();

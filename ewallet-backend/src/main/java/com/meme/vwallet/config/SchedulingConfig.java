@@ -5,7 +5,7 @@ import org.springframework.context.annotation.Configuration;
 import org.springframework.scheduling.annotation.EnableScheduling;
 
 /**
- * Enables scheduled background maintenance tasks unless explicitly disabled (e.g. in isolated tests).
+ * Kích hoạt cơ chế chạy tác vụ nền định kỳ (@Scheduled), có thể tắt qua cờ cấu hình khi chạy test cô lập.
  */
 @Configuration
 @EnableScheduling

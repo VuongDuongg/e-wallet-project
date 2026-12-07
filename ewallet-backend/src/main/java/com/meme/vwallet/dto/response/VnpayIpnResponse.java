@@ -6,6 +6,10 @@ import lombok.Builder;
 import lombok.Data;
 import lombok.NoArgsConstructor;
 
+/**
+ * Phản hồi chuẩn theo đặc tả kỹ thuật Server-to-Server IPN của cổng thanh toán VNPay
+ * (RspCode & Message giữ nguyên theo quy ước của VNPay để cổng thanh toán nhận diện đúng trạng thái).
+ */
 @Data
 @Builder
 @NoArgsConstructor

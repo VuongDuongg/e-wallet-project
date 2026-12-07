@@ -170,7 +170,18 @@ class GlobalExceptionHandlerPhaseCTest {
         assertThat(response.getBody().getStatus()).isEqualTo(400);
         assertThat(response.getBody().getCode()).isEqualTo("BAD_REQUEST");
         assertThat(response.getBody().getErrorCode()).isEqualTo("BAD_REQUEST");
-        assertThat(response.getBody().getMessage()).isEqualTo(ex.getMessage());
+        assertThat(response.getBody().getMessage()).isEqualTo("Thiếu tham số bắt buộc: phone");
+    }
+
+    @Test
+    @DisplayName("handleGenericException should return 500 and Vietnamese message")
+    void handleGenericException() {
+        ResponseEntity<ErrorResponse> response = handler.handleGenericException(new RuntimeException("boom"));
+
+        assertThat(response.getStatusCode()).isEqualTo(HttpStatus.INTERNAL_SERVER_ERROR);
+        assertThat(response.getBody()).isNotNull();
+        assertThat(response.getBody().getErrorCode()).isEqualTo("INTERNAL_SERVER_ERROR");
+        assertThat(response.getBody().getMessage()).isEqualTo("Lỗi hệ thống, vui lòng thử lại sau");
     }
 
     @Test

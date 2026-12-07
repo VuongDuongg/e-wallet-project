@@ -24,14 +24,17 @@ public interface TransactionRepository extends JpaRepository<Transaction, Long>,
 
     Optional<Transaction> findByIdempotencyKey(String idempotencyKey);
 
+    // Khóa dòng giao dịch khi xử lý IPN VNPay để 2 callback trùng không thể cùng cộng tiền một giao dịch
     @Lock(LockModeType.PESSIMISTIC_WRITE)
     @Query("SELECT t FROM Transaction t WHERE t.id = :id")
     Optional<Transaction> findByIdForUpdate(@Param("id") Long id);
 
+    // Nạp sẵn thông tin ví và user đối tác trong cùng câu truy vấn để tránh N+1 và lỗi lazy khi open-in-view=false
     @Override
     @EntityGraph(attributePaths = {"senderWallet", "senderWallet.user", "receiverWallet", "receiverWallet.user"})
     Page<Transaction> findAll(Specification<Transaction> spec, Pageable pageable);
 
+    // Cập nhật nguyên tử theo điều kiện status='PENDING' giúp tránh xung đột với IPN webhook chạy song song
     @Modifying(clearAutomatically = true, flushAutomatically = true)
     @Query("""
             UPDATE Transaction t

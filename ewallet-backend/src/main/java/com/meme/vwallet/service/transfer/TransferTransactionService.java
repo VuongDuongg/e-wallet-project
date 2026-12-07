@@ -49,7 +49,7 @@ public class TransferTransactionService {
 
     @Transactional
     public TransferResponse executeTransferTx(Long senderUserId, String idempotencyKey, TransferRequest request) {
-        // 1. Validate sender account and fetch scalar wallet ID without loading Wallet into L1 cache
+        // 1. Kiểm tra tài khoản người gửi và chỉ lấy ID ví thuần (không nạp Wallet vào L1 cache trước khi lock)
         User senderUser = userService.findById(senderUserId);
         if (systemUserId.equals(senderUser.getId())) {
             throw new WalletException("Không thể chuyển tiền từ tài khoản hệ thống");
@@ -64,7 +64,7 @@ public class TransferTransactionService {
             throw new WalletException("Không thể chuyển tiền từ tài khoản hệ thống");
         }
 
-        // 2. DB-level idempotency fallback if Redis cache is missing or TTL expired
+        // 2. Dự phòng idempotency ở tầng DB phòng trường hợp cache Redis hết hạn hoặc bị mất
         Optional<Transaction> existingTxOpt = transactionRepository.findByIdempotencyKey(idempotencyKey);
         if (existingTxOpt.isPresent()) {
             Transaction existingTx = existingTxOpt.get();
@@ -77,7 +77,7 @@ public class TransferTransactionService {
             return mapToResponse(existingTx, existingTx.getCreatedAt());
         }
 
-        // 3. Normalize phone number, validate receiver account, and fetch scalar wallet ID
+        // 3. Chuẩn hóa SĐT, kiểm tra tài khoản người nhận và lấy ID ví thuần
         String normalizedReceiverPhone;
         try {
             normalizedReceiverPhone = PhoneNumberUtils.normalize(request.getReceiverPhone());
@@ -99,12 +99,13 @@ public class TransferTransactionService {
             throw new WalletException("Không thể chuyển tiền tới tài khoản hệ thống");
         }
 
-        // 4. Reject self-transfer before acquiring pessimistic row locks
+        // 4. Chặn tự chuyển tiền cho chính mình trước khi khóa dòng DB
         if (senderWalletId.equals(receiverWalletId)) {
             throw new WalletException("Không thể tự chuyển tiền cho chính mình");
         }
 
-        // 5. Acquire pessimistic locks in deterministic ascending ID order (min -> max)
+        // 5. Khóa bi quan (FOR UPDATE) hai ví theo thứ tự ID tăng dần (min -> max) để triệt tiêu nguy cơ deadlock
+        // khi A chuyển B đồng thời B chuyển ngược lại cho A
         Long firstId = Math.min(senderWalletId, receiverWalletId);
         Long secondId = Math.max(senderWalletId, receiverWalletId);
 
@@ -116,7 +117,7 @@ public class TransferTransactionService {
         Wallet lockedSender = senderWalletId.equals(firstId) ? firstLocked : secondLocked;
         Wallet lockedReceiver = receiverWalletId.equals(firstId) ? firstLocked : secondLocked;
 
-        // 6. Validate wallet statuses strictly after locking (TOCTOU fix)
+        // 6. Kiểm tra lại trạng thái ví SAU khi đã giữ khóa dòng (tránh lỗi TOCTOU nếu ví vừa bị khóa ngay trước đó)
         if (lockedSender.getStatus() != WalletStatus.ACTIVE) {
             throw new WalletException("Ví người gửi không ở trạng thái hoạt động: " + lockedSender.getStatus());
         }
@@ -124,7 +125,7 @@ public class TransferTransactionService {
             throw new WalletException("Ví người nhận không ở trạng thái hoạt động: " + lockedReceiver.getStatus());
         }
 
-        // 7. Save transaction record
+        // 7. Lưu bản ghi giao dịch chính
         Transaction tx = Transaction.builder()
                 .idempotencyKey(idempotencyKey)
                 .senderWallet(lockedSender)
@@ -136,10 +137,10 @@ public class TransferTransactionService {
                 .build();
         tx = transactionRepository.save(tx);
 
-        // 8. Execute double-entry balance mutation on locked wallets
+        // 8. Ghi sổ cái kép DEBIT/CREDIT và cập nhật số dư hai ví
         ledgerService.executeDoubleEntry(tx, lockedSender, lockedReceiver, request.getAmount());
 
-        // 9. Synchronize timestamp across event and response
+        // 9. Đồng bộ timestamp và phát sự kiện (sẽ được đẩy lên Kafka sau khi DB commit thành công)
         Instant occurredAt = tx.getCreatedAt() != null ? tx.getCreatedAt() : Instant.now();
 
         eventPublisher.publishEvent(TransactionCompletedEvent.builder()

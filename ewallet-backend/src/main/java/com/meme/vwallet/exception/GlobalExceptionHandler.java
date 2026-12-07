@@ -23,6 +23,9 @@ import org.springframework.web.servlet.resource.NoResourceFoundException;
 import java.time.Instant;
 import java.util.stream.Collectors;
 
+/**
+ * Bộ xử lý ngoại lệ tập trung cho toàn bộ REST API, chuẩn hóa lỗi thành cấu trúc {@link ErrorResponse} thống nhất.
+ */
 @Slf4j
 @RestControllerAdvice
 public class GlobalExceptionHandler {
@@ -173,7 +176,8 @@ public class GlobalExceptionHandler {
     @ExceptionHandler(MissingRequestHeaderException.class)
     public ResponseEntity<ErrorResponse> handleMissingRequestHeader(MissingRequestHeaderException ex) {
         log.warn("Missing header: {}", ex.getMessage());
-        return buildErrorResponse(HttpStatus.BAD_REQUEST, "MISSING_HEADER", ex.getMessage());
+        return buildErrorResponse(HttpStatus.BAD_REQUEST, "MISSING_HEADER",
+                "Thiếu header bắt buộc: " + ex.getHeaderName());
     }
 
     @ExceptionHandler(IllegalArgumentException.class)
@@ -192,7 +196,8 @@ public class GlobalExceptionHandler {
     @ExceptionHandler(MissingServletRequestParameterException.class)
     public ResponseEntity<ErrorResponse> handleMissingServletRequestParameter(MissingServletRequestParameterException ex) {
         log.warn("MissingServletRequestParameterException: {}", ex.getMessage());
-        return buildErrorResponse(HttpStatus.BAD_REQUEST, "BAD_REQUEST", ex.getMessage());
+        return buildErrorResponse(HttpStatus.BAD_REQUEST, "BAD_REQUEST",
+                "Thiếu tham số bắt buộc: " + ex.getParameterName());
     }
 
     @ExceptionHandler(HttpMessageNotReadableException.class)
@@ -215,7 +220,8 @@ public class GlobalExceptionHandler {
     @ExceptionHandler(Exception.class)
     public ResponseEntity<ErrorResponse> handleGenericException(Exception ex) {
         log.error("Unhandled exception: ", ex);
-        return buildErrorResponse(HttpStatus.INTERNAL_SERVER_ERROR, "INTERNAL_SERVER_ERROR", "Internal server error");
+        return buildErrorResponse(HttpStatus.INTERNAL_SERVER_ERROR, "INTERNAL_SERVER_ERROR",
+                "Lỗi hệ thống, vui lòng thử lại sau");
     }
 
     private ResponseEntity<ErrorResponse> buildErrorResponse(HttpStatus status, String code, String message) {

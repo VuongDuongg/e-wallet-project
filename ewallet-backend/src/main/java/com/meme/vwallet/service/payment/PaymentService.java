@@ -59,7 +59,7 @@ public class PaymentService {
     private long pendingTopupTtlMinutes = 30L;
 
     /**
-     * Phase 1: Initiates a top-up transaction in PENDING state and creates payment gateway URL.
+     * Pha 1 (Nạp tiền VNPay): Tạo giao dịch TOPUP ở trạng thái PENDING và sinh URL thanh toán có chữ ký HMAC-SHA512.
      */
     @Transactional
     public TopupResponse initiateTopup(Long userId, TopupRequest request, String clientIp) {
@@ -111,19 +111,20 @@ public class PaymentService {
     }
 
     /**
-     * Phase 2: Webhook callback (IPN) handler executing strict 5-step validation and balance mutation.
+     * Pha 2 (VNPay IPN Webhook): Xác thực 5 bước nghiêm ngặt (chữ ký, khóa dòng giao dịch,
+     * đúng loại TOPUP & chưa chốt, đối soát số tiền * 100) trước khi cộng tiền ví và ghi sổ cái kép.
      */
     @Transactional
     public VnpayIpnResponse processWebhook(Map<String, String> params) {
         log.info("Processing VNPay webhook IPN callback: {}", params);
 
-        // 1. Signature check
+        // Bước 1: Kiểm tra chữ ký HMAC-SHA512 bằng so sánh constant-time
         if (!vnpayService.verifySignature(params)) {
             log.warn("VNPay IPN signature verification failed");
             return VnpayIpnResponse.invalidChecksum();
         }
 
-        // 2. Lock transaction
+        // Bước 2: Khóa dòng giao dịch (FOR UPDATE) để chặn hai IPN bắn cùng lúc xử lý trùng
         String txnRefStr = params.get("vnp_TxnRef");
         if (txnRefStr == null || txnRefStr.isBlank()) {
             log.warn("Missing vnp_TxnRef in IPN");
@@ -145,13 +146,13 @@ public class PaymentService {
         }
         Transaction tx = txOpt.get();
 
-        // 2b. Ensure only TOPUP transactions can be settled via VNPay IPN
+        // Bước 2b: Chỉ cho phép xử lý webhook trên giao dịch nạp tiền TOPUP (chặn giả mạo P2P/WITHDRAW)
         if (tx.getType() != TransactionType.TOPUP) {
             log.warn("Rejected VNPay IPN for non-TOPUP transaction id={}, type={}", txId, tx.getType());
             return VnpayIpnResponse.orderNotFound();
         }
 
-        // 3. Idempotent / terminal status checks (never re-open COMPLETED or FAILED transactions)
+        // Bước 3: Kiểm tra idempotency / trạng thái kết thúc (không bao giờ mở lại COMPLETED hoặc FAILED)
         if (tx.getStatus() == TransactionStatus.COMPLETED) {
             log.info("Transaction {} already completed, returning idempotent success", txId);
             return VnpayIpnResponse.orderAlreadyConfirmed();
@@ -161,7 +162,7 @@ public class PaymentService {
             return new VnpayIpnResponse("02", "Order already finalized");
         }
 
-        // 4. Amount integrity check (VNPay amount is multiplied by 100)
+        // Bước 4: Đối soát số tiền chính xác (đơn vị VNPay nhân 100 so với VND, dùng multiplyExact chống tràn số)
         String vnpAmountStr = params.get("vnp_Amount");
         long vnpAmount = -1L;
         try {
@@ -186,7 +187,7 @@ public class PaymentService {
             return new VnpayIpnResponse("04", "Invalid Amount");
         }
 
-        // 5. Balance mutation on gateway response code
+        // Bước 5: Ghi nhận kết quả thanh toán từ cổng VNPay; nếu "00" thì khóa 2 ví theo thứ tự min/max để cộng tiền
         String responseCode = params.get("vnp_ResponseCode");
         String transactionNo = params.get("vnp_TransactionNo");
 
@@ -253,7 +254,7 @@ public class PaymentService {
     }
 
     /**
-     * Processes VNPay return callback redirect.
+     * Xử lý trang điều hướng Return URL sau khi người dùng thanh toán xong trên cổng VNPay (chỉ hiển thị kết quả, không cộng tiền).
      */
     @Transactional(readOnly = true)
     public Map<String, Object> processReturn(Map<String, String> params) {
@@ -279,7 +280,7 @@ public class PaymentService {
     }
 
     /**
-     * Retrieves transaction status by transaction ID with IDOR protection.
+     * Tra cứu trạng thái giao dịch có bảo vệ chống IDOR (chỉ người gửi hoặc người nhận được phép xem).
      */
     @Transactional(readOnly = true)
     public TransactionResponse getTransactionStatus(Long userId, Long transactionId) {
@@ -336,8 +337,8 @@ public class PaymentService {
     }
 
     /**
-     * Marks stale PENDING TOPUP transactions older than configured TTL as FAILED so abandoned
-     * payment gateway sessions cannot linger indefinitely or settle past their window.
+     * Chuyển các lệnh nạp VNPay còn ở trạng thái PENDING quá thời hạn cấu hình sang FAILED,
+     * tránh lệnh bỏ dở tồn đọng vĩnh viễn hoặc bị callback muộn cộng tiền sai thời điểm.
      */
     @Transactional
     public int expireStalePendingTopups() {

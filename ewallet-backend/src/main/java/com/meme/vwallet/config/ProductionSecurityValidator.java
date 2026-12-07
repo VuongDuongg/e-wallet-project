@@ -9,8 +9,8 @@ import java.nio.charset.StandardCharsets;
 import java.util.List;
 
 /**
- * Fails fast on startup in the "prod" profile if critical cryptographic keys,
- * payment credentials, or CORS origins are missing, too short, or still using dev defaults.
+ * Chốt kiểm tra fail-fast khi khởi động ở profile "prod":
+ * chặn ngay ứng dụng nếu thiếu khóa bí mật, độ dài < 32 bytes, dùng khóa dev mặc định hoặc cấu hình CORS '*'.
  */
 @Component
 @Profile("prod")
@@ -51,26 +51,26 @@ public class ProductionSecurityValidator implements InitializingBean {
         validateSecret("VNPAY_HASH_SECRET", vnpayHashSecret, DEV_VNPAY_SECRET);
 
         if (vnpayTmnCode == null || vnpayTmnCode.isBlank() || DEV_VNPAY_TMN_CODE.equals(vnpayTmnCode.trim())) {
-            throw new IllegalStateException("Production startup blocked: VNPAY_TMN_CODE must not be blank or default dev value");
+            throw new IllegalStateException("Không thể khởi động môi trường prod: VNPAY_TMN_CODE không được để trống hoặc dùng giá trị dev mặc định");
         }
 
         if (corsAllowedOrigins == null || corsAllowedOrigins.isEmpty()
                 || corsAllowedOrigins.stream().allMatch(String::isBlank)
                 || corsAllowedOrigins.stream().anyMatch(origin -> "*".equals(origin.trim()))) {
-            throw new IllegalStateException("Production startup blocked: CORS_ALLOWED_ORIGINS must specify explicit origins (wildcard '*' is forbidden)");
+            throw new IllegalStateException("Không thể khởi động môi trường prod: CORS_ALLOWED_ORIGINS phải khai báo domain cụ thể (cấm dùng wildcard '*')");
         }
     }
 
     private void validateSecret(String name, String value, String devDefault) {
         if (value == null || value.isBlank()) {
-            throw new IllegalStateException("Production startup blocked: " + name + " must be configured");
+            throw new IllegalStateException("Không thể khởi động môi trường prod: phải cấu hình " + name);
         }
         String trimmed = value.trim();
         if (devDefault.equals(trimmed)) {
-            throw new IllegalStateException("Production startup blocked: " + name + " must not use the default development secret");
+            throw new IllegalStateException("Không thể khởi động môi trường prod: " + name + " không được dùng khóa mặc định của môi trường dev");
         }
         if (trimmed.getBytes(StandardCharsets.UTF_8).length < MIN_SECRET_LENGTH) {
-            throw new IllegalStateException("Production startup blocked: " + name + " must be at least " + MIN_SECRET_LENGTH + " bytes long");
+            throw new IllegalStateException("Không thể khởi động môi trường prod: " + name + " phải có độ dài tối thiểu " + MIN_SECRET_LENGTH + " bytes");
         }
     }
 }

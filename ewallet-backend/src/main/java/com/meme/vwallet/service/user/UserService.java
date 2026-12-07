@@ -16,6 +16,9 @@ import org.springframework.transaction.annotation.Transactional;
 
 import java.time.Duration;
 
+/**
+ * Service quản lý người dùng và mã PIN giao dịch (mã hóa BCrypt, đổi PIN và khóa chống brute-force).
+ */
 @Service
 @RequiredArgsConstructor
 public class UserService {
@@ -33,6 +36,10 @@ public class UserService {
     @Value("${vwallet.auth.lock-duration-minutes:15}")
     private long lockDurationMinutes = 15;
 
+    /**
+     * Kiểm tra mã PIN giao dịch kèm giới hạn sai tối đa 5 lần (vượt ngưỡng khóa 15 phút trong Redis).
+     * Lưu ý: cần gọi bên ngoài transaction ghi DB để bộ đếm sai không bị rollback khi ném exception.
+     */
     @Transactional(readOnly = true)
     public void verifyPin(Long userId, String rawPin) {
         String lockKey = PIN_LOCK_KEY_PREFIX + userId;
@@ -48,7 +55,7 @@ public class UserService {
         }
         if (rawPin == null || !passwordEncoder.matches(rawPin, user.getPinHash())) {
             handleFailedPinAttempt(userId, lockKey);
-            throw new InvalidPinException("Invalid PIN");
+            throw new InvalidPinException("Mã PIN không chính xác");
         }
 
         redisTemplate.delete(PIN_FAIL_KEY_PREFIX + userId);
@@ -103,12 +110,12 @@ public class UserService {
     @Transactional(readOnly = true)
     public User findById(Long userId) {
         return userRepository.findById(userId)
-                .orElseThrow(() -> new UserNotFoundException("User not found with id: " + userId));
+                .orElseThrow(() -> new UserNotFoundException("Không tìm thấy người dùng với id: " + userId));
     }
 
     @Transactional(readOnly = true)
     public User findByPhoneNumber(String phoneNumber) {
         return userRepository.findByPhoneNumber(phoneNumber)
-                .orElseThrow(() -> new UserNotFoundException("User not found with phone number: " + phoneNumber));
+                .orElseThrow(() -> new UserNotFoundException("Không tìm thấy người dùng với số điện thoại: " + phoneNumber));
     }
 }

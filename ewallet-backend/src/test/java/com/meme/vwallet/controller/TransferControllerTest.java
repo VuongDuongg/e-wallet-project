@@ -128,7 +128,7 @@ class TransferControllerTest {
                     .andExpect(status().isUnauthorized())
                     .andExpect(jsonPath("$.status", is(401)))
                     .andExpect(jsonPath("$.error", is("Unauthorized")))
-                    .andExpect(jsonPath("$.message", containsString("Unauthenticated request")));
+                    .andExpect(jsonPath("$.message", containsString("Yêu cầu xác thực tài khoản")));
         }
 
         @Test
@@ -227,7 +227,7 @@ class TransferControllerTest {
         @DisplayName("should return 400 BAD REQUEST when InvalidPinException is thrown")
         void transfer_invalidPinException_returns400() throws Exception {
             when(transferService.transfer(eq(1L), eq("req-idemp-123"), any(TransferRequest.class)))
-                    .thenThrow(new InvalidPinException("Invalid PIN"));
+                    .thenThrow(new InvalidPinException("Mã PIN không chính xác"));
 
             mockMvc.perform(post("/api/v1/transfers")
                             .header("Idempotency-Key", "req-idemp-123")
@@ -236,7 +236,7 @@ class TransferControllerTest {
                     .andExpect(status().isBadRequest())
                     .andExpect(jsonPath("$.status", is(400)))
                     .andExpect(jsonPath("$.error", is("Bad Request")))
-                    .andExpect(jsonPath("$.message", is("Invalid PIN")));
+                    .andExpect(jsonPath("$.message", is("Mã PIN không chính xác")));
         }
 
         @Test
@@ -275,7 +275,7 @@ class TransferControllerTest {
         @DisplayName("should return 404 NOT FOUND when UserNotFoundException is thrown")
         void transfer_userNotFoundException_returns404() throws Exception {
             when(transferService.transfer(eq(1L), eq("req-idemp-123"), any(TransferRequest.class)))
-                    .thenThrow(new UserNotFoundException("User not found with phone number: 0907654321"));
+                    .thenThrow(new UserNotFoundException("Không tìm thấy người dùng với số điện thoại: 0907654321"));
 
             mockMvc.perform(post("/api/v1/transfers")
                             .header("Idempotency-Key", "req-idemp-123")
@@ -284,7 +284,7 @@ class TransferControllerTest {
                     .andExpect(status().isNotFound())
                     .andExpect(jsonPath("$.status", is(404)))
                     .andExpect(jsonPath("$.error", is("Not Found")))
-                    .andExpect(jsonPath("$.message", containsString("User not found")));
+                    .andExpect(jsonPath("$.message", containsString("Không tìm thấy người dùng")));
         }
 
         @Test

@@ -28,6 +28,10 @@ import java.nio.charset.StandardCharsets;
 import java.time.Instant;
 import java.util.List;
 
+/**
+ * Cấu hình bảo mật trung tâm: SecurityFilterChain stateless JWT, CORS, mã hóa BCrypt
+ * và vô hiệu hóa đăng ký servlet tự động cho các filter đã gắn thủ công vào Spring Security.
+ */
 @Configuration
 public class SecurityBeansConfig {
 
@@ -36,6 +40,7 @@ public class SecurityBeansConfig {
         return new BCryptPasswordEncoder();
     }
 
+    // Tắt tự động đăng ký ở Servlet Container vì JwtAuthenticationFilter đã được chèn vào SecurityFilterChain (tránh chạy 2 lần)
     @Bean
     public FilterRegistrationBean<JwtAuthenticationFilter> jwtFilterRegistration(JwtAuthenticationFilter filter) {
         FilterRegistrationBean<JwtAuthenticationFilter> registration = new FilterRegistrationBean<>(filter);
@@ -43,6 +48,7 @@ public class SecurityBeansConfig {
         return registration;
     }
 
+    // Tắt tự động đăng ký ở Servlet Container vì RequestCorrelationFilter được gắn đầu SecurityFilterChain
     @Bean
     public FilterRegistrationBean<RequestCorrelationFilter> requestCorrelationFilterRegistration(RequestCorrelationFilter filter) {
         FilterRegistrationBean<RequestCorrelationFilter> registration = new FilterRegistrationBean<>(filter);
@@ -97,9 +103,11 @@ public class SecurityBeansConfig {
         http
                 .cors(Customizer.withDefaults())
                 .csrf(AbstractHttpConfigurer::disable)
+                // API dùng JWT hoàn toàn stateless, không tạo HttpSession trên server
                 .sessionManagement(session -> session.sessionCreationPolicy(SessionCreationPolicy.STATELESS))
                 .exceptionHandling(exception -> exception.authenticationEntryPoint(authenticationEntryPoint))
                 .authorizeHttpRequests(auth -> auth
+                        // Cho phép luồng DISPATCH ASYNC để SSE (/notifications/stream) không bị chặn khi gửi sự kiện bất đồng bộ
                         .dispatcherTypeMatchers(DispatcherType.ASYNC).permitAll()
                         .requestMatchers(
                                 "/api/v1/auth/register",
@@ -110,12 +118,14 @@ public class SecurityBeansConfig {
                                 "/swagger-ui/**",
                                 "/v3/api-docs/**",
                                 "/swagger-ui.html",
+                                // Chỉ mở công khai các probe sức khỏe & thông tin cơ bản; các endpoint actuator nhạy cảm vẫn phải xác thực
                                 "/actuator/health",
                                 "/actuator/health/**",
                                 "/actuator/info"
                         ).permitAll()
                         .anyRequest().authenticated()
                 )
+                // Gắn RequestCorrelationFilter đầu chuỗi để mọi request (kể cả lỗi 401/CORS) đều có X-Request-Id
                 .addFilterBefore(requestCorrelationFilter, SecurityContextHolderFilter.class)
                 .addFilterBefore(jwtAuthenticationFilter, UsernamePasswordAuthenticationFilter.class);
 

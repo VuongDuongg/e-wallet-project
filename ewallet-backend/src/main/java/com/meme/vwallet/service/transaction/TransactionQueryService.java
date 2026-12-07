@@ -27,7 +27,7 @@ import java.util.List;
 import java.util.Locale;
 
 /**
- * Read-only query service for paginated user transaction history.
+ * Service truy vấn lịch sử giao dịch có phân trang và bộ lọc động (chỉ đọc).
  */
 @Service
 @RequiredArgsConstructor
@@ -42,8 +42,8 @@ public class TransactionQueryService {
     private final WalletRepository walletRepository;
 
     /**
-     * Fetches paginated, filtered transaction history for a user and maps entities inside the
-     * read-only transaction boundary so no lazy relations leak past OSIV=false.
+     * Lấy danh sách giao dịch theo trang và bộ lọc (loại, trạng thái, hướng IN/OUT/ALL, khoảng thời gian).
+     * Map sang DTO ngay trong ranh giới @Transactional(readOnly = true) để không rò rỉ lazy proxy khi OSIV=false.
      */
     @Transactional(readOnly = true)
     public PageResponse<TransactionHistoryItemResponse> getHistory(
@@ -100,6 +100,7 @@ public class TransactionQueryService {
         return normalized;
     }
 
+    // Dùng JPA Specification dựng điều kiện WHERE động; kết hợp @EntityGraph trên repository để nạp sẵn ví/user đối tác
     private Specification<Transaction> buildSpecification(
             Long userWalletId,
             TransactionType type,
