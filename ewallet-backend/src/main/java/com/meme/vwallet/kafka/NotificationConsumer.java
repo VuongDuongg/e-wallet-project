@@ -16,8 +16,8 @@ import java.util.Locale;
 import java.util.Optional;
 
 /**
- * Consumes transaction completion events from Kafka, persists notifications idempotently,
- * and pushes real-time SSE notifications only for newly persisted records.
+ * Consumer lắng nghe sự kiện hoàn tất giao dịch từ Kafka, lưu thông báo xuống DB theo cơ chế idempotent
+ * và chỉ đẩy thông báo SSE real-time cho những bản ghi thực sự mới được tạo.
  */
 @Slf4j
 @Component
@@ -110,6 +110,7 @@ public class NotificationConsumer {
         }
     }
 
+    // Lưu idempotent vào DB trước; chỉ khi saved.isPresent() (chưa từng xử lý) mới đẩy SSE để tránh gửi thông báo trùng
     private void persistAndPush(
             Long userId,
             Long txId,
