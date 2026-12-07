@@ -8,7 +8,9 @@ import jakarta.servlet.FilterChain;
 import jakarta.servlet.ServletException;
 import jakarta.servlet.http.HttpServletRequest;
 import jakarta.servlet.http.HttpServletResponse;
+import lombok.extern.slf4j.Slf4j;
 import org.springframework.beans.factory.annotation.Autowired;
+import org.springframework.dao.DataAccessException;
 import org.springframework.data.redis.core.RedisTemplate;
 import org.springframework.http.HttpHeaders;
 import org.springframework.http.HttpStatus;
@@ -26,6 +28,7 @@ import java.nio.charset.StandardCharsets;
 import java.time.Instant;
 import java.util.List;
 
+@Slf4j
 @Component
 public class JwtAuthenticationFilter extends OncePerRequestFilter {
 
@@ -99,7 +102,19 @@ public class JwtAuthenticationFilter extends OncePerRequestFilter {
             }
 
             UserPrincipal principal = jwtTokenProvider.getUserPrincipal(claims);
-            Boolean isBlacklisted = redisTemplate.hasKey("auth:blacklist:" + principal.getJti());
+            Boolean isBlacklisted;
+            try {
+                isBlacklisted = redisTemplate.hasKey("auth:blacklist:" + principal.getJti());
+            } catch (DataAccessException ex) {
+                log.error("Redis unavailable while verifying token blacklist for jti={}", principal.getJti(), ex);
+                writeErrorResponse(
+                        response,
+                        HttpStatus.SERVICE_UNAVAILABLE,
+                        "SERVICE_UNAVAILABLE",
+                        "Hệ thống xác thực tạm thời gián đoạn, vui lòng thử lại"
+                );
+                return;
+            }
             if (Boolean.TRUE.equals(isBlacklisted)) {
                 writeErrorResponse(response, HttpStatus.UNAUTHORIZED, "TOKEN_REVOKED", "Token đã bị thu hồi hoặc đã đăng xuất");
                 return;
