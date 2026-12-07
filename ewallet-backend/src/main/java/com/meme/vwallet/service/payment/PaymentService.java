@@ -28,6 +28,7 @@ import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 import org.springframework.web.server.ResponseStatusException;
 
+import java.time.Duration;
 import java.time.Instant;
 import java.util.HashMap;
 import java.util.Map;
@@ -53,6 +54,9 @@ public class PaymentService {
 
     @Value("${vwallet.topup.max-amount:50000000}")
     private long maxTopupAmount = 50_000_000L;
+
+    @Value("${vwallet.topup.pending-ttl-minutes:30}")
+    private long pendingTopupTtlMinutes = 30L;
 
     /**
      * Phase 1: Initiates a top-up transaction in PENDING state and creates payment gateway URL.
@@ -329,5 +333,24 @@ public class PaymentService {
                 .status(wallet.getStatus())
                 .updatedAt(wallet.getUpdatedAt())
                 .build();
+    }
+
+    /**
+     * Marks stale PENDING TOPUP transactions older than configured TTL as FAILED so abandoned
+     * payment gateway sessions cannot linger indefinitely or settle past their window.
+     */
+    @Transactional
+    public int expireStalePendingTopups() {
+        Instant cutoff = Instant.now().minus(Duration.ofMinutes(Math.max(1L, pendingTopupTtlMinutes)));
+        int expiredCount = transactionRepository.expireStalePendingTransactions(
+                TransactionType.TOPUP,
+                TransactionStatus.PENDING,
+                TransactionStatus.FAILED,
+                cutoff
+        );
+        if (expiredCount > 0) {
+            log.info("Expired {} stale PENDING TOPUP transaction(s) created before {}", expiredCount, cutoff);
+        }
+        return expiredCount;
     }
 }
