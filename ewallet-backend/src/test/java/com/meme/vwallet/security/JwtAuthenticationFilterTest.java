@@ -14,6 +14,7 @@ import org.junit.jupiter.params.provider.ValueSource;
 import org.mockito.Mock;
 import org.mockito.junit.jupiter.MockitoExtension;
 import org.springframework.boot.web.servlet.FilterRegistrationBean;
+import org.springframework.data.redis.RedisConnectionFailureException;
 import org.springframework.data.redis.core.RedisTemplate;
 import org.springframework.http.HttpHeaders;
 import org.springframework.mock.web.MockFilterChain;
@@ -336,5 +337,37 @@ class JwtAuthenticationFilterTest {
         assertThat(jsonNode.get("error").asText()).isEqualTo("Unauthorized");
         assertThat(jsonNode.get("code").asText()).isEqualTo("UNAUTHORIZED");
         assertThat(jsonNode.get("message").asText()).isEqualTo("Yêu cầu xác thực tài khoản");
+    }
+
+    @Test
+    @DisplayName("doFilterInternal should return structured 503 SERVICE_UNAVAILABLE JSON instead of raw exception when Redis is unreachable")
+    void doFilterInternal_whenRedisUnavailable_shouldReturn503JsonError() throws Exception {
+        String token = "valid.access.token";
+        MockHttpServletRequest request = new MockHttpServletRequest("GET", "/api/v1/wallets/me");
+        request.setServletPath("/api/v1/wallets/me");
+        request.addHeader(HttpHeaders.AUTHORIZATION, "Bearer " + token);
+        MockHttpServletResponse response = new MockHttpServletResponse();
+        MockFilterChain chain = new MockFilterChain();
+
+        Claims claims = mock(Claims.class);
+        when(claims.get(JwtTokenProvider.CLAIM_TYPE, String.class)).thenReturn(JwtTokenProvider.TOKEN_TYPE_ACCESS);
+        when(jwtTokenProvider.parseClaims(token)).thenReturn(claims);
+
+        UserPrincipal principal = new UserPrincipal(2L, "0987654321", "Tran Thi B", "jti-redis-err", Instant.now().plusSeconds(300));
+        when(jwtTokenProvider.getUserPrincipal(claims)).thenReturn(principal);
+        when(redisTemplate.hasKey("auth:blacklist:jti-redis-err"))
+                .thenThrow(new RedisConnectionFailureException("Unable to connect to Redis"));
+
+        filter.doFilter(request, response, chain);
+
+        assertThat(chain.getRequest()).isNull();
+        assertThat(response.getStatus()).isEqualTo(503);
+        assertThat(response.getContentType()).contains("application/json");
+
+        JsonNode jsonNode = objectMapper.readTree(response.getContentAsString());
+        assertThat(jsonNode.get("status").asInt()).isEqualTo(503);
+        assertThat(jsonNode.get("code").asText()).isEqualTo("SERVICE_UNAVAILABLE");
+        assertThat(jsonNode.get("errorCode").asText()).isEqualTo("SERVICE_UNAVAILABLE");
+        assertThat(SecurityContextHolder.getContext().getAuthentication()).isNull();
     }
 }
