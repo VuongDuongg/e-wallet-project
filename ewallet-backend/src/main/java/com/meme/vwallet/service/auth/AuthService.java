@@ -9,6 +9,7 @@ import com.meme.vwallet.entity.Wallet;
 import com.meme.vwallet.entity.enums.WalletStatus;
 import com.meme.vwallet.exception.ConflictException;
 import com.meme.vwallet.exception.InvalidTokenTypeException;
+import com.meme.vwallet.exception.RateLimitExceededException;
 import com.meme.vwallet.exception.TokenReuseException;
 import com.meme.vwallet.exception.UserAlreadyExistsException;
 import com.meme.vwallet.exception.UserLockedException;
@@ -42,6 +43,12 @@ public class AuthService {
     private final RedisTemplate<String, Object> redisTemplate;
     private final ObjectMapper objectMapper;
     private final long refreshGracePeriodSeconds;
+
+    @Value("${vwallet.auth.max-login-attempts:5}")
+    private int maxLoginAttempts = 5;
+
+    @Value("${vwallet.auth.lock-duration-minutes:15}")
+    private long lockDurationMinutes = 15;
 
     public AuthService(
             UserRepository userRepository,
@@ -94,6 +101,8 @@ public class AuthService {
         String accessToken = jwtTokenProvider.generateAccessToken(user.getId(), user.getPhoneNumber(), user.getFullName());
         String refreshToken = jwtTokenProvider.generateRefreshToken(user.getId(), tokenId);
 
+        redisTemplate.delete("auth:logout_revoked:" + user.getId());
+        revokeGracePeriodCache(user.getId());
         redisTemplate.opsForValue().set(
                 "auth:refresh:" + user.getId(),
                 tokenId,
@@ -119,16 +128,27 @@ public class AuthService {
     public AuthResponse login(LoginRequest request) {
         String normalizedPhone = PhoneNumberUtils.normalize(request.getPhoneNumber());
 
-        User user = userRepository.findByPhoneNumber(normalizedPhone)
-                .orElseThrow(() -> new BadCredentialsException("Số điện thoại hoặc mật khẩu không chính xác"));
+        String loginLockKey = "auth:login_lock:" + normalizedPhone;
+        if (Boolean.TRUE.equals(redisTemplate.hasKey(loginLockKey))) {
+            throw new RateLimitExceededException(
+                    "Đăng nhập sai quá nhiều lần. Vui lòng thử lại sau " + lockDurationMinutes + " phút."
+            );
+        }
 
-        if (!passwordEncoder.matches(request.getPassword(), user.getPasswordHash())) {
+        User user = userRepository.findByPhoneNumber(normalizedPhone).orElse(null);
+        if (user == null || !passwordEncoder.matches(request.getPassword(), user.getPasswordHash())) {
+            handleFailedLoginAttempt(normalizedPhone);
             throw new BadCredentialsException("Số điện thoại hoặc mật khẩu không chính xác");
         }
 
         if (!"ACTIVE".equals(user.getStatus())) {
             throw new UserLockedException("Tài khoản của bạn đã bị khóa");
         }
+
+        redisTemplate.delete("auth:login_fail:" + normalizedPhone);
+        redisTemplate.delete(loginLockKey);
+        redisTemplate.delete("auth:logout_revoked:" + user.getId());
+        revokeGracePeriodCache(user.getId());
 
         String tokenId = UUID.randomUUID().toString();
         String accessToken = jwtTokenProvider.generateAccessToken(user.getId(), user.getPhoneNumber(), user.getFullName());
@@ -170,14 +190,11 @@ public class AuthService {
         Long userId = jwtTokenProvider.getUserIdFromToken(refreshToken);
         String tokenId = jwtTokenProvider.getJtiFromToken(refreshToken);
 
-        // Fast-check auth:rotated:{tokenId} in Redis: if present, return cached AuthResponse
+        // Fast-check auth:rotated:{tokenId} in Redis unless session was explicitly logged out
         String rotatedKey = "auth:rotated:" + tokenId;
-        Object cachedRotated = redisTemplate.opsForValue().get(rotatedKey);
-        if (cachedRotated != null) {
-            AuthResponse cachedResponse = deserializeAuthResponse(cachedRotated);
-            if (cachedResponse != null) {
-                return cachedResponse;
-            }
+        AuthResponse fastCached = readRotatedResponseIfSessionActive(userId, rotatedKey);
+        if (fastCached != null) {
+            return fastCached;
         }
 
         String lockKey = "auth:refresh_lock:" + userId;
@@ -194,12 +211,9 @@ public class AuthService {
                     Thread.currentThread().interrupt();
                     throw new ConflictException("Yêu cầu đang được xử lý, vui lòng thử lại");
                 }
-                cachedRotated = redisTemplate.opsForValue().get(rotatedKey);
-                if (cachedRotated != null) {
-                    AuthResponse cachedResponse = deserializeAuthResponse(cachedRotated);
-                    if (cachedResponse != null) {
-                        return cachedResponse;
-                    }
+                AuthResponse retryCached = readRotatedResponseIfSessionActive(userId, rotatedKey);
+                if (retryCached != null) {
+                    return retryCached;
                 }
             }
             throw new ConflictException("Yêu cầu đang được xử lý, vui lòng thử lại");
@@ -207,12 +221,9 @@ public class AuthService {
 
         try {
             // Double-check auth:rotated:{tokenId}
-            cachedRotated = redisTemplate.opsForValue().get(rotatedKey);
-            if (cachedRotated != null) {
-                AuthResponse cachedResponse = deserializeAuthResponse(cachedRotated);
-                if (cachedResponse != null) {
-                    return cachedResponse;
-                }
+            AuthResponse lockedCached = readRotatedResponseIfSessionActive(userId, rotatedKey);
+            if (lockedCached != null) {
+                return lockedCached;
             }
 
             User user = userRepository.findById(userId)
@@ -252,14 +263,12 @@ public class AuthService {
                     Duration.ofSeconds(jwtTokenProvider.getRefreshTokenExpirationSeconds())
             );
 
-            // Cache old token with grace period TTL
+            // Cache old token with grace period TTL and track latest rotated token ID per user
             try {
                 String serialized = objectMapper.writeValueAsString(authResponse);
-                redisTemplate.opsForValue().set(
-                        rotatedKey,
-                        serialized,
-                        Duration.ofSeconds(refreshGracePeriodSeconds)
-                );
+                Duration graceTtl = Duration.ofSeconds(refreshGracePeriodSeconds);
+                redisTemplate.opsForValue().set(rotatedKey, serialized, graceTtl);
+                redisTemplate.opsForValue().set("auth:last_rotated:" + userId, tokenId, graceTtl);
             } catch (Exception e) {
                 log.error("Failed to serialize rotated AuthResponse for token {}", tokenId, e);
             }
@@ -298,6 +307,45 @@ public class AuthService {
         }
         if (userId != null) {
             redisTemplate.delete("auth:refresh:" + userId);
+            revokeGracePeriodCache(userId);
+            redisTemplate.opsForValue().set(
+                    "auth:logout_revoked:" + userId,
+                    "REVOKED",
+                    Duration.ofSeconds(Math.max(1L, refreshGracePeriodSeconds))
+            );
+        }
+    }
+
+    private void handleFailedLoginAttempt(String normalizedPhone) {
+        String failKey = "auth:login_fail:" + normalizedPhone;
+        Long count = redisTemplate.opsForValue().increment(failKey);
+        Duration lockDuration = Duration.ofMinutes(Math.max(1L, lockDurationMinutes));
+        if (count != null && count == 1L) {
+            redisTemplate.expire(failKey, lockDuration);
+        }
+        if (count != null && count >= maxLoginAttempts) {
+            redisTemplate.opsForValue().set("auth:login_lock:" + normalizedPhone, "LOCKED", lockDuration);
+            redisTemplate.delete(failKey);
+            throw new RateLimitExceededException(
+                    "Bạn đã nhập sai mật khẩu quá " + maxLoginAttempts + " lần. Vui lòng thử lại sau " + lockDurationMinutes + " phút."
+            );
+        }
+    }
+
+    private AuthResponse readRotatedResponseIfSessionActive(Long userId, String rotatedKey) {
+        if (Boolean.TRUE.equals(redisTemplate.hasKey("auth:logout_revoked:" + userId))) {
+            return null;
+        }
+        Object cachedRotated = redisTemplate.opsForValue().get(rotatedKey);
+        return deserializeAuthResponse(cachedRotated);
+    }
+
+    private void revokeGracePeriodCache(Long userId) {
+        String lastRotatedKey = "auth:last_rotated:" + userId;
+        Object lastTokenId = redisTemplate.opsForValue().get(lastRotatedKey);
+        if (lastTokenId != null) {
+            redisTemplate.delete("auth:rotated:" + lastTokenId);
+            redisTemplate.delete(lastRotatedKey);
         }
     }
 
