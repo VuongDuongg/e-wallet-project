@@ -6,6 +6,7 @@ import com.meme.vwallet.entity.enums.TransactionStatus;
 import com.meme.vwallet.exception.GlobalExceptionHandler;
 import com.meme.vwallet.exception.IdempotencyConflictException;
 import com.meme.vwallet.exception.InsufficientBalanceException;
+import com.meme.vwallet.exception.InvalidPhoneFormatException;
 import com.meme.vwallet.exception.InvalidPinException;
 import com.meme.vwallet.exception.PinNotSetException;
 import com.meme.vwallet.exception.UserNotFoundException;
@@ -184,6 +185,21 @@ class TransferControllerTest {
                     .andExpect(jsonPath("$.status", is(400)))
                     .andExpect(jsonPath("$.error", is("Bad Request")))
                     .andExpect(jsonPath("$.message", containsString("Mã PIN không được để trống")));
+        }
+
+        @Test
+        @DisplayName("should return 400 INVALID_PHONE_FORMAT when receiverPhone fails Vietnamese phone format")
+        void transfer_invalidReceiverPhoneFormat_returns400() throws Exception {
+            validRequest.setReceiverPhone("12345");
+            when(transferService.transfer(eq(1L), eq("req-idemp-123"), any(TransferRequest.class)))
+                    .thenThrow(new InvalidPhoneFormatException("Số điện thoại người nhận không đúng định dạng Việt Nam"));
+
+            mockMvc.perform(post("/api/v1/transfers")
+                            .header("Idempotency-Key", "req-idemp-123")
+                            .contentType(MediaType.APPLICATION_JSON)
+                            .content(objectMapper.writeValueAsString(validRequest)))
+                    .andExpect(status().isBadRequest())
+                    .andExpect(jsonPath("$.errorCode", is("INVALID_PHONE_FORMAT")));
         }
     }
 
