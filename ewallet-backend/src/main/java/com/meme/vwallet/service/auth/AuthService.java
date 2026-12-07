@@ -69,8 +69,8 @@ public class AuthService {
     }
 
     /**
-     * Registers a new user and creates an initial zero-balance active wallet in a single transaction.
-     * Generates an initial token pair and registers the session in Redis.
+     * Đăng ký người dùng mới kèm ví mặc định số dư 0 VND trong cùng một transaction DB,
+     * sau đó khởi tạo cặp JWT token đầu tiên và lưu phiên đăng nhập vào Redis.
      */
     @Transactional
     public AuthResponse register(RegisterRequest request) {
@@ -101,6 +101,7 @@ public class AuthService {
         String accessToken = jwtTokenProvider.generateAccessToken(user.getId(), user.getPhoneNumber(), user.getFullName());
         String refreshToken = jwtTokenProvider.generateRefreshToken(user.getId(), tokenId);
 
+        // Xóa cờ thu hồi/cache phiên cũ để phiên đăng ký mới sạch sẽ
         redisTemplate.delete("auth:logout_revoked:" + user.getId());
         revokeGracePeriodCache(user.getId());
         redisTemplate.opsForValue().set(
@@ -122,8 +123,8 @@ public class AuthService {
     }
 
     /**
-     * Authenticates a user by phone and password.
-     * Overwrites previous Redis refresh token session with a new token pair.
+     * Xác thực người dùng theo số điện thoại và mật khẩu.
+     * Chống brute-force (tối đa 5 lần sai -> khóa 15 phút) và ghi đè phiên đăng nhập cũ (Single-Device).
      */
     public AuthResponse login(LoginRequest request) {
         String normalizedPhone = PhoneNumberUtils.normalize(request.getPhoneNumber());
@@ -147,6 +148,7 @@ public class AuthService {
 
         redisTemplate.delete("auth:login_fail:" + normalizedPhone);
         redisTemplate.delete(loginLockKey);
+        // Xóa cờ thu hồi/cache phiên cũ để phiên đăng ký mới sạch sẽ
         redisTemplate.delete("auth:logout_revoked:" + user.getId());
         revokeGracePeriodCache(user.getId());
 
@@ -173,8 +175,9 @@ public class AuthService {
     }
 
     /**
-     * Refreshes JWT tokens using Single-Device Refresh Token Rotation (RTR) with Redis concurrency lock
-     * and a configurable grace period cache.
+     * Cấp mới cặp JWT theo cơ chế xoay vòng Single-Device Refresh Token Rotation (RTR).
+     * Sử dụng khóa phân tán Redis để tránh race condition khi client gửi nhiều request refresh đồng thời
+     * và hỗ trợ khoảng đệm grace period 30s cho các request tới sát nhau.
      */
     public AuthResponse refreshToken(RefreshTokenRequest request) {
         String refreshToken = request.getRefreshToken();
@@ -184,13 +187,13 @@ public class AuthService {
 
         String tokenType = jwtTokenProvider.getTokenType(refreshToken);
         if (!JwtTokenProvider.TOKEN_TYPE_REFRESH.equals(tokenType)) {
-            throw new InvalidTokenTypeException("Token type không hợp lệ, yêu cầu Refresh Token");
+            throw new InvalidTokenTypeException("Loại token không hợp lệ, yêu cầu Refresh Token");
         }
 
         Long userId = jwtTokenProvider.getUserIdFromToken(refreshToken);
         String tokenId = jwtTokenProvider.getJtiFromToken(refreshToken);
 
-        // Fast-check auth:rotated:{tokenId} in Redis unless session was explicitly logged out
+        // Kiểm tra nhanh cache grace period (bỏ qua nếu user đã chủ động logout trước đó)
         String rotatedKey = "auth:rotated:" + tokenId;
         AuthResponse fastCached = readRotatedResponseIfSessionActive(userId, rotatedKey);
         if (fastCached != null) {
@@ -203,7 +206,7 @@ public class AuthService {
         boolean lockAcquired = Boolean.TRUE.equals(acquired);
 
         if (!lockAcquired) {
-            // Retry up to 3 times (100ms interval)
+            // Nếu một request khác đang xoay vòng token cho user này, thử đọc lại cache grace period tối đa 3 lần (mỗi lần 100ms)
             for (int i = 0; i < 3; i++) {
                 try {
                     Thread.sleep(100);
@@ -220,7 +223,7 @@ public class AuthService {
         }
 
         try {
-            // Double-check auth:rotated:{tokenId}
+            // Kiểm tra lại cache grace period sau khi đã giữ được khóa Redis
             AuthResponse lockedCached = readRotatedResponseIfSessionActive(userId, rotatedKey);
             if (lockedCached != null) {
                 return lockedCached;
@@ -236,7 +239,7 @@ public class AuthService {
             String activeRefreshKey = "auth:refresh:" + userId;
             Object activeTokenId = redisTemplate.opsForValue().get(activeRefreshKey);
             if (activeTokenId == null || !tokenId.equals(String.valueOf(activeTokenId))) {
-                // Containment: revoke active refresh token
+                // Phát hiện Refresh Token cũ bị dùng lại trái phép (ngoài grace period): thu hồi ngay phiên hiện hành để bảo vệ tài khoản
                 redisTemplate.delete(activeRefreshKey);
                 throw new TokenReuseException("Phát hiện token đã qua sử dụng hoặc phiên đăng nhập không hợp lệ");
             }
@@ -256,14 +259,14 @@ public class AuthService {
                     .expiresIn(jwtTokenProvider.getAccessTokenExpirationSeconds())
                     .build();
 
-            // Update active session
+            // Cập nhật ID của Refresh Token đang hoạt động trên Redis
             redisTemplate.opsForValue().set(
                     activeRefreshKey,
                     newTokenId,
                     Duration.ofSeconds(jwtTokenProvider.getRefreshTokenExpirationSeconds())
             );
 
-            // Cache old token with grace period TTL and track latest rotated token ID per user
+            // Lưu tạm phản hồi cho token vừa xoay vòng trong khoảng grace period và ghi nhận token gần nhất để dọn khi logout/login lại
             try {
                 String serialized = objectMapper.writeValueAsString(authResponse);
                 Duration graceTtl = Duration.ofSeconds(refreshGracePeriodSeconds);
@@ -283,8 +286,8 @@ public class AuthService {
     }
 
     /**
-     * Terminates session: blacklists the current access token jti in Redis with remaining TTL,
-     * and evicts the active refresh token.
+     * Đăng xuất tài khoản: đưa jti của Access Token vào blacklist Redis theo thời gian sống còn lại,
+     * xóa Refresh Token hiện hành và vô hiệu hóa cache grace period của lần refresh gần nhất.
      */
     public void logout(UserPrincipal principal, String refreshToken) {
         Long userId = null;
