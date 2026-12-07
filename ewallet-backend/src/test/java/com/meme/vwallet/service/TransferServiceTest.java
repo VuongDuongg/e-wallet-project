@@ -9,6 +9,7 @@ import com.meme.vwallet.dto.request.TransferRequest;
 import com.meme.vwallet.dto.response.TransferResponse;
 import com.meme.vwallet.entity.enums.TransactionStatus;
 import com.meme.vwallet.exception.IdempotencyConflictException;
+import com.meme.vwallet.exception.InvalidPhoneFormatException;
 import com.meme.vwallet.exception.InvalidPinException;
 import com.meme.vwallet.exception.WalletException;
 import org.junit.jupiter.api.BeforeEach;
@@ -221,5 +222,44 @@ class TransferServiceTest {
         assertThat(response).isEqualTo(committed);
         verify(idempotencyService).saveReceipt(redisKey, committed, Duration.ofHours(24));
         verify(idempotencyService, never()).releaseLock(any());
+    }
+
+    @Test
+    @DisplayName("Invalid receiverPhone format throws InvalidPhoneFormatException before acquiring lock or checking PIN")
+    void transfer_invalidReceiverPhoneFormat_throwsInvalidPhoneFormatExceptionBeforeLock() {
+        request.setReceiverPhone("invalid-phone-123");
+
+        assertThatThrownBy(() -> transferService.transfer(2L, idempotencyKey, request))
+                .isInstanceOf(InvalidPhoneFormatException.class)
+                .hasMessageContaining("định dạng");
+
+        verify(idempotencyService, never()).acquireLock(any());
+        verify(userService, never()).verifyPin(any(), any());
+        verify(transferTransactionService, never()).executeTransferTx(any(), any(), any());
+    }
+
+    @Test
+    @DisplayName("+84 prefixed receiverPhone passes input validation and delegates to TransferTransactionService")
+    void transfer_plus84ReceiverPhone_passesValidationAndDelegates() {
+        request.setReceiverPhone("+84907654321");
+        TransferResponse expected = TransferResponse.builder()
+                .success(true)
+                .transactionId(105L)
+                .senderWalletId(10L)
+                .receiverWalletId(20L)
+                .amount(200_000L)
+                .status(TransactionStatus.COMPLETED)
+                .createdAt(Instant.now())
+                .build();
+
+        when(idempotencyService.formatTransferKey(2L, idempotencyKey)).thenReturn(redisKey);
+        when(idempotencyService.getReceipt(redisKey, TransferResponse.class)).thenReturn(Optional.empty());
+        when(idempotencyService.acquireLock(redisKey)).thenReturn(true);
+        when(transferTransactionService.executeTransferTx(2L, idempotencyKey, request)).thenReturn(expected);
+
+        TransferResponse response = transferService.transfer(2L, idempotencyKey, request);
+
+        assertThat(response.getTransactionId()).isEqualTo(105L);
+        verify(transferTransactionService).executeTransferTx(2L, idempotencyKey, request);
     }
 }
