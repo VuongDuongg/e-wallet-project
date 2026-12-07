@@ -61,7 +61,15 @@ public class VnpayService {
      * Builds payment URL for VNPay gateway with alphabetically sorted query parameters and HMAC-SHA512 signature.
      */
     public String createPaymentUrl(Long transactionId, Long amountVnd, String orderInfo, String ipAddress) {
-        long vnpAmount = amountVnd * 100L;
+        if (amountVnd == null || amountVnd <= 0) {
+            throw new IllegalArgumentException("Số tiền nạp phải lớn hơn 0");
+        }
+        long vnpAmount;
+        try {
+            vnpAmount = Math.multiplyExact(amountVnd, 100L);
+        } catch (ArithmeticException ex) {
+            throw new IllegalArgumentException("Số tiền giao dịch vượt quá giới hạn cho phép");
+        }
         String clientIp = (ipAddress != null && !ipAddress.isBlank()) ? ipAddress.split(",")[0].trim() : "127.0.0.1";
         String info = (orderInfo != null && !orderInfo.isBlank()) ? orderInfo : "Topup transaction " + transactionId;
         String createDate = DATE_FORMATTER.format(Instant.now());
