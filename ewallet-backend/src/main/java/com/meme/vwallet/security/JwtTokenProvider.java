@@ -14,6 +14,10 @@ import java.time.Instant;
 import java.util.Date;
 import java.util.UUID;
 
+/**
+ * Thành phần sinh và xác thực JWT (HMAC-SHA256) cho Access Token và Refresh Token,
+ * gắn mã định danh duy nhất jti (JWT ID) phục vụ xoay vòng token và blacklist khi đăng xuất.
+ */
 @Component
 public class JwtTokenProvider {
 
@@ -41,7 +45,7 @@ public class JwtTokenProvider {
 
     private SecretKey initKey(String secretKeyString) {
         if (secretKeyString == null || secretKeyString.isBlank()) {
-            throw new IllegalArgumentException("JWT secret must not be null or blank");
+            throw new IllegalArgumentException("Khóa bí mật JWT không được để trống");
         }
         byte[] keyBytes;
         try {
