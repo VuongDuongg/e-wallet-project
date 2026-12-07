@@ -4,28 +4,69 @@ import com.meme.vwallet.entity.User;
 import com.meme.vwallet.exception.InvalidPinException;
 import com.meme.vwallet.exception.PinAlreadySetException;
 import com.meme.vwallet.exception.PinNotSetException;
+import com.meme.vwallet.exception.RateLimitExceededException;
 import com.meme.vwallet.exception.UserNotFoundException;
 import com.meme.vwallet.repository.UserRepository;
 import lombok.RequiredArgsConstructor;
+import org.springframework.beans.factory.annotation.Value;
+import org.springframework.data.redis.core.RedisTemplate;
 import org.springframework.security.crypto.password.PasswordEncoder;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
+
+import java.time.Duration;
 
 @Service
 @RequiredArgsConstructor
 public class UserService {
 
+    private static final String PIN_FAIL_KEY_PREFIX = "auth:pin_fail:";
+    private static final String PIN_LOCK_KEY_PREFIX = "auth:pin_lock:";
+
     private final UserRepository userRepository;
     private final PasswordEncoder passwordEncoder;
+    private final RedisTemplate<String, Object> redisTemplate;
+
+    @Value("${vwallet.auth.max-pin-attempts:5}")
+    private int maxPinAttempts = 5;
+
+    @Value("${vwallet.auth.lock-duration-minutes:15}")
+    private long lockDurationMinutes = 15;
 
     @Transactional(readOnly = true)
     public void verifyPin(Long userId, String rawPin) {
+        String lockKey = PIN_LOCK_KEY_PREFIX + userId;
+        if (Boolean.TRUE.equals(redisTemplate.hasKey(lockKey))) {
+            throw new RateLimitExceededException(
+                    "Bạn đã nhập sai mã PIN quá nhiều lần. Vui lòng thử lại sau " + lockDurationMinutes + " phút."
+            );
+        }
+
         User user = findById(userId);
         if (!user.hasPin()) {
             throw new PinNotSetException("Tài khoản chưa cài đặt mã PIN giao dịch. Vui lòng thiết lập mã PIN trước khi thực hiện giao dịch.");
         }
         if (rawPin == null || !passwordEncoder.matches(rawPin, user.getPinHash())) {
+            handleFailedPinAttempt(userId, lockKey);
             throw new InvalidPinException("Invalid PIN");
+        }
+
+        redisTemplate.delete(PIN_FAIL_KEY_PREFIX + userId);
+    }
+
+    private void handleFailedPinAttempt(Long userId, String lockKey) {
+        String failKey = PIN_FAIL_KEY_PREFIX + userId;
+        Long count = redisTemplate.opsForValue().increment(failKey);
+        Duration lockDuration = Duration.ofMinutes(Math.max(1L, lockDurationMinutes));
+        if (count != null && count == 1L) {
+            redisTemplate.expire(failKey, lockDuration);
+        }
+        if (count != null && count >= maxPinAttempts) {
+            redisTemplate.opsForValue().set(lockKey, "LOCKED", lockDuration);
+            redisTemplate.delete(failKey);
+            throw new RateLimitExceededException(
+                    "Bạn đã nhập sai mã PIN quá " + maxPinAttempts + " lần. Vui lòng thử lại sau " + lockDurationMinutes + " phút."
+            );
         }
     }
 
@@ -42,6 +83,16 @@ public class UserService {
             throw new PinAlreadySetException("Mã PIN giao dịch đã được thiết lập. Không thể cài đặt lại tại endpoint này.");
         }
         setPinInternal(user, pin);
+    }
+
+    @Transactional
+    public void changePin(Long userId, String currentPin, String newPin) {
+        verifyPin(userId, currentPin);
+        if (currentPin.equals(newPin)) {
+            throw new IllegalArgumentException("Mã PIN mới phải khác mã PIN hiện tại");
+        }
+        User user = findById(userId);
+        setPinInternal(user, newPin);
     }
 
     private void setPinInternal(User user, String pin) {
