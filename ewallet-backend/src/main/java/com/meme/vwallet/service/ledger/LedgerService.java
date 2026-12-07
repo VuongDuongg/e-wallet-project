@@ -17,6 +17,10 @@ import org.springframework.transaction.annotation.Transactional;
 import java.util.List;
 import java.util.Objects;
 
+/**
+ * Service lõi kế toán kép (Double-Entry Ledger): mọi biến động số dư trong hệ thống bắt buộc đi qua đây
+ * để bảo đảm tổng nợ/có triệt tiêu nhau và giữ lịch sử sổ cái bất biến.
+ */
 @Service
 @RequiredArgsConstructor
 public class LedgerService {
@@ -24,6 +28,7 @@ public class LedgerService {
     private final LedgerEntryRepository ledgerEntryRepository;
     private final WalletRepository walletRepository;
 
+    // MANDATORY: bắt buộc hàm gọi phải đang mở sẵn DB transaction (ví dụ từ Transfer/Payment/Withdrawal)
     @Transactional(propagation = Propagation.MANDATORY)
     public void executeDoubleEntry(Transaction tx, Wallet sender, Wallet receiver, Long amount) {
         if (tx == null || tx.getId() == null) {
@@ -48,7 +53,7 @@ public class LedgerService {
             throw new InsufficientBalanceException("Số dư không đủ để thực hiện giao dịch");
         }
 
-        // Compute both new balances before mutating either wallet so Long overflow aborts cleanly
+        // Tính trước cả 2 số dư bằng subtractExact/addExact để phát hiện tràn số long trước khi ghi dữ liệu
         long newSenderBalance = Math.subtractExact(sender.getBalance(), amount);
         long newReceiverBalance = Math.addExact(receiver.getBalance(), amount);
 
