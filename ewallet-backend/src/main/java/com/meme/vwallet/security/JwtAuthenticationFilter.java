@@ -28,10 +28,15 @@ import java.nio.charset.StandardCharsets;
 import java.time.Instant;
 import java.util.List;
 
+/**
+ * Bộ lọc xác thực JWT chạy một lần trên mỗi request (stateless).
+ * Kiểm tra chữ ký token, ép buộc đúng loại Access Token và đối chiếu danh sách thu hồi (blacklist) trong Redis.
+ */
 @Slf4j
 @Component
 public class JwtAuthenticationFilter extends OncePerRequestFilter {
 
+    // Các đường dẫn công khai được bỏ qua bước kiểm tra JWT (khớp đồng bộ với SecurityBeansConfig)
     private static final List<String> EXCLUDE_PATTERNS = List.of(
             "/api/v1/auth/register",
             "/api/v1/auth/login",
@@ -97,13 +102,15 @@ public class JwtAuthenticationFilter extends OncePerRequestFilter {
         String token = authHeader.substring(7);
         try {
             Claims claims = jwtTokenProvider.parseClaims(token);
+            // Chống nhầm lẫn loại token (Token Type Confusion): từ chối nếu client gửi Refresh Token để gọi API nghiệp vụ
             String tokenType = claims.get(JwtTokenProvider.CLAIM_TYPE, String.class);
             if (!JwtTokenProvider.TOKEN_TYPE_ACCESS.equals(tokenType)) {
-                writeErrorResponse(response, HttpStatus.UNAUTHORIZED, "INVALID_TOKEN_TYPE", "Token type không hợp lệ, yêu cầu Access Token");
+                writeErrorResponse(response, HttpStatus.UNAUTHORIZED, "INVALID_TOKEN_TYPE", "Loại token không hợp lệ, yêu cầu Access Token");
                 return;
             }
 
             UserPrincipal principal = jwtTokenProvider.getUserPrincipal(claims);
+            // Fail-closed: nếu Redis bị gián đoạn khi kiểm tra blacklist, trả về 503 thay vì cho phép token đã logout đi qua
             Boolean isBlacklisted;
             try {
                 isBlacklisted = redisTemplate.hasKey("auth:blacklist:" + principal.getJti());
