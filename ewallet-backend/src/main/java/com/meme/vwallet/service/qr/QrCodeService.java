@@ -39,7 +39,8 @@ import java.util.Map;
 import java.util.Objects;
 
 /**
- * Service for generating and verifying HMAC-SHA256 signed static and dynamic transfer QR codes.
+ * Service tạo và xác thực mã QR chuyển tiền (STATIC / DYNAMIC) có chữ ký HMAC-SHA256
+ * theo định dạng URI {@code vwallet://transfer?d=...&sig=...}.
  */
 @Service
 public class QrCodeService {
@@ -83,7 +84,7 @@ public class QrCodeService {
     }
 
     /**
-     * Generates a signed static or dynamic transfer QR payload for an active user and wallet.
+     * Tạo chuỗi payload QR tĩnh hoặc động (kèm số tiền & thời hạn TTL) cho tài khoản đang hoạt động.
      */
     @Transactional(readOnly = true)
     public QrGenerateResponse generateQr(Long userId, QrGenerateRequest request) {
@@ -159,7 +160,8 @@ public class QrCodeService {
     }
 
     /**
-     * Verifies QR structure, HMAC-SHA256 signature, expiration, and live recipient status.
+     * Giải mã và xác thực chữ ký HMAC-SHA256 (constant-time), thời hạn QR động,
+     * đồng thời truy vấn DB kiểm tra trạng thái ví nhận trực tiếp tại thời điểm quét.
      */
     @Transactional(readOnly = true)
     public QrParseResponse parseQr(Long currentUserId, QrParseRequest request) {
@@ -310,7 +312,7 @@ public class QrCodeService {
 
     private String hmacSha256Hex(String secret, String data) {
         if (secret == null || secret.isBlank()) {
-            throw new IllegalStateException("QR HMAC secret is not configured");
+            throw new IllegalStateException("Khóa bí mật HMAC cho mã QR chưa được cấu hình");
         }
         try {
             Mac mac = Mac.getInstance(HMAC_SHA256);
