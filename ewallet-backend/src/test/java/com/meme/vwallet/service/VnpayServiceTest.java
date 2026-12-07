@@ -120,6 +120,14 @@ class VnpayServiceTest {
             String url = vnpayService.createPaymentUrl(123L, 10000L, "Order info", null);
             assertThat(url).contains("vnp_IpAddr=127.0.0.1");
         }
+
+        @Test
+        @DisplayName("Should throw IllegalArgumentException when amount multiplied by 100 overflows long")
+        void shouldThrowWhenAmountOverflowsLong() {
+            assertThatThrownBy(() -> vnpayService.createPaymentUrl(123L, Long.MAX_VALUE / 10L, "Overflow test", "127.0.0.1"))
+                    .isInstanceOf(IllegalArgumentException.class)
+                    .hasMessageContaining("vượt quá giới hạn");
+        }
     }
 
     @Nested

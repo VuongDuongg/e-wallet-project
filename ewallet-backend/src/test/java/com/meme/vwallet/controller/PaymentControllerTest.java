@@ -148,6 +148,23 @@ class PaymentControllerTest {
                     .andExpect(jsonPath("$.RspCode", is("00")))
                     .andExpect(jsonPath("$.Message", is("Confirm Success")));
         }
+
+        @Test
+        @DisplayName("GET /api/v1/payments/webhook processes VNPay IPN query params cleanly")
+        void shouldProcessGetWebhookSuccessfully() throws Exception {
+            VnpayIpnResponse ipnResponse = new VnpayIpnResponse("00", "Confirm Success");
+
+            when(paymentService.processWebhook(any())).thenReturn(ipnResponse);
+
+            mockMvc.perform(get("/api/v1/payments/webhook")
+                            .param("vnp_Amount", "50000000")
+                            .param("vnp_TxnRef", "2002")
+                            .param("vnp_ResponseCode", "00")
+                            .param("vnp_SecureHash", "validhash"))
+                    .andExpect(status().isOk())
+                    .andExpect(jsonPath("$.RspCode", is("00")))
+                    .andExpect(jsonPath("$.Message", is("Confirm Success")));
+        }
     }
 
     @Nested

@@ -15,11 +15,13 @@ import com.meme.vwallet.entity.enums.TransactionStatus;
 import com.meme.vwallet.entity.enums.TransactionType;
 import com.meme.vwallet.entity.enums.WalletStatus;
 import com.meme.vwallet.event.TransactionCompletedEvent;
+import com.meme.vwallet.exception.UserLockedException;
 import com.meme.vwallet.exception.WalletException;
 import com.meme.vwallet.repository.TransactionRepository;
 import com.meme.vwallet.repository.WalletRepository;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
+import org.springframework.beans.factory.annotation.Value;
 import org.springframework.context.ApplicationEventPublisher;
 import org.springframework.http.HttpStatus;
 import org.springframework.stereotype.Service;
@@ -46,13 +48,27 @@ public class PaymentService {
     private final VnpayService vnpayService;
     private final ApplicationEventPublisher eventPublisher;
 
+    @Value("${vwallet.topup.min-amount:10000}")
+    private long minTopupAmount = 10_000L;
+
+    @Value("${vwallet.topup.max-amount:50000000}")
+    private long maxTopupAmount = 50_000_000L;
+
     /**
      * Phase 1: Initiates a top-up transaction in PENDING state and creates payment gateway URL.
      */
     @Transactional
     public TopupResponse initiateTopup(Long userId, TopupRequest request, String clientIp) {
-        if (request == null || request.getAmount() == null || request.getAmount() <= 0) {
-            throw new IllegalArgumentException("Số tiền nạp phải lớn hơn 0");
+        if (request == null || request.getAmount() == null
+                || request.getAmount() < minTopupAmount || request.getAmount() > maxTopupAmount) {
+            throw new IllegalArgumentException(
+                    "Số tiền nạp phải nằm trong khoảng từ " + minTopupAmount + " đến " + maxTopupAmount + " VND"
+            );
+        }
+
+        User user = userService.findById(userId);
+        if (!"ACTIVE".equals(user.getStatus())) {
+            throw new UserLockedException("Tài khoản người dùng đã bị khóa");
         }
 
         Wallet systemWallet = walletRepository.findById(SYSTEM_WALLET_ID)
@@ -125,10 +141,20 @@ public class PaymentService {
         }
         Transaction tx = txOpt.get();
 
-        // 3. Idempotent status check
+        // 2b. Ensure only TOPUP transactions can be settled via VNPay IPN
+        if (tx.getType() != TransactionType.TOPUP) {
+            log.warn("Rejected VNPay IPN for non-TOPUP transaction id={}, type={}", txId, tx.getType());
+            return VnpayIpnResponse.orderNotFound();
+        }
+
+        // 3. Idempotent / terminal status checks (never re-open COMPLETED or FAILED transactions)
         if (tx.getStatus() == TransactionStatus.COMPLETED) {
             log.info("Transaction {} already completed, returning idempotent success", txId);
             return VnpayIpnResponse.orderAlreadyConfirmed();
+        }
+        if (tx.getStatus() != TransactionStatus.PENDING) {
+            log.warn("Transaction {} already finalized with status={}, ignoring IPN replay", txId, tx.getStatus());
+            return new VnpayIpnResponse("02", "Order already finalized");
         }
 
         // 4. Amount integrity check (VNPay amount is multiplied by 100)
@@ -142,8 +168,15 @@ public class PaymentService {
             vnpAmount = -1L;
         }
 
-        if (vnpAmount < 0 || vnpAmount != (tx.getAmount() * 100L)) {
-            log.warn("Amount mismatch for transaction {}: expected {}, received {}", txId, tx.getAmount() * 100L, vnpAmount);
+        long expectedVnpAmount;
+        try {
+            expectedVnpAmount = Math.multiplyExact(tx.getAmount(), 100L);
+        } catch (ArithmeticException ex) {
+            expectedVnpAmount = -1L;
+        }
+
+        if (vnpAmount < 0 || expectedVnpAmount < 0 || vnpAmount != expectedVnpAmount) {
+            log.warn("Amount mismatch for transaction {}: expected {}, received {}", txId, expectedVnpAmount, vnpAmount);
             tx.setStatus(TransactionStatus.FAILED);
             transactionRepository.save(tx);
             return new VnpayIpnResponse("04", "Invalid Amount");
@@ -169,7 +202,11 @@ public class PaymentService {
             Wallet lockedUserWallet = userWalletId.equals(firstId) ? firstLocked : secondLocked;
 
             if (lockedUserWallet.getStatus() != WalletStatus.ACTIVE) {
-                throw new WalletException("Ví người dùng không ở trạng thái hoạt động: " + lockedUserWallet.getStatus());
+                log.warn("Cannot credit inactive wallet {} for top-up transaction {}", userWalletId, txId);
+                tx.setStatus(TransactionStatus.FAILED);
+                tx.setExternalRef(transactionNo);
+                transactionRepository.save(tx);
+                return new VnpayIpnResponse("99", "Ví người dùng không ở trạng thái hoạt động");
             }
 
             ledgerService.executeDoubleEntry(tx, lockedSysWallet, lockedUserWallet, tx.getAmount());
