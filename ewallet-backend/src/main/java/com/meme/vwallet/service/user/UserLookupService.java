@@ -22,7 +22,8 @@ import java.time.Duration;
 import java.util.Objects;
 
 /**
- * Service for rate-limited recipient phone lookup with system-user protection.
+ * Service tra cứu thông tin người nhận qua số điện thoại có giới hạn tần suất (Redis rate limit)
+ * và ẩn hoàn toàn tài khoản dự trữ hệ thống (SYSTEM_USER).
  */
 @Service
 @RequiredArgsConstructor
@@ -40,13 +41,14 @@ public class UserLookupService {
     @Value("${vwallet.lookup.rate-limit-per-minute:30}")
     private long maxPerMinute = 30;
 
+    // Tự inject proxy @Lazy để hàm loadRecipientResponse chạy qua AOP @Transactional(readOnly=true) sau khi đã kiểm tra Redis
     @Autowired
     @Lazy
     private UserLookupService self;
 
     /**
-     * Validates and normalizes the Vietnamese phone number, enforces per-user Redis rate limiting,
-     * and returns recipient metadata while hiding the system reserve account.
+     * Chuẩn hóa SĐT Việt Nam, kiểm tra giới hạn tra cứu theo phút trong Redis,
+     * rồi mới truy vấn DB ở chế độ chỉ đọc để tránh giữ connection pool khi bị rate-limit.
      */
     public UserLookupResponse lookupByPhone(Long currentUserId, String rawPhone) {
         String normalizedPhone;
